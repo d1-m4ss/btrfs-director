@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CommunityApplications>
+  <Profile>
+    BTRFS Director for Unraid, maintained by d1-m4ss. Btrfs subvolume and snapshot management,
+    a snapshot file manager, snapshot policies, replication, scrub and balance schedules and operation history.
+    Documentation and releases are available in the repository. Support: GitHub Issues.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/src/images/btrfs.director.png</Icon>
+  <WebPage>https://github.com/d1-m4ss/btrfs-director</WebPage>
+</CommunityApplications>
