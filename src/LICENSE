@@ -1,0 +1,11 @@
+BTRFS Director
+Copyright (C) 2026 d1-m4ss
+
+This distribution is provided under the GNU General Public License version 3
+or, at your option, any later version. The complete terms are in COPYING.
+No warranty is provided.
+
+Adapted ZFS Master / ZFS Director components retain their original
+GPL-2.0-or-later notices, including Copyright (C) 2021 Carlos Rodriguez.
+See NOTICE.md for the exact source provenance and component licensing.
+Bundled btrbk is unchanged and retains GPL-3.0-or-later and its own COPYING.

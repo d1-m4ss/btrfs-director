@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --test-force-exit tests/contracts/*.test.mjs",
+    "test:gui": "node tests/gui/run.mjs"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0"
+  },
+  "devDependencies": {
+    "@php-wasm/node": "3.1.58",
+    "@php-wasm/universal": "3.1.58",
+    "jsdom": "30.1.3",
+    "playwright": "1.62.1"
+  },
+  "name": "btrfs-director",
+  "version": "2026.12.28.4",
+  "description": "Standalone Btrfs Director for Unraid",
+  "license": "GPL-3.0-or-later"
+}

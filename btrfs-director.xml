@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Plugin>
+  <Name>BTRFS Director</Name>
+  <PluginURL>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/main/plugin/btrfs.director.plg</PluginURL>
+  <PluginAuthor>d1-m4ss</PluginAuthor>
+  <Beta>true</Beta>
+  <MinVer>7.3.3</MinVer>
+  <Category>Tools:Utilities</Category>
+  <Icon>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/src/images/btrfs.director.png</Icon>
+  <Support>SUPPORT_THREAD_URL</Support>
+  <Project>https://github.com/d1-m4ss/btrfs-director</Project>
+  <ReadMe>https://github.com/d1-m4ss/btrfs-director/blob/main/README.md</ReadMe>
+  <License>https://github.com/d1-m4ss/btrfs-director/blob/main/LICENSE</License>
+  <Overview>
+    BTRFS Director brings Btrfs subvolume and snapshot management, a Snapshot File Manager,
+    snapshot policies and replication (with the bundled btrbk) into the Unraid WebGUI.
+
+    Browse snapshots, restore selected files, prepare ZIP archives, roll back a subvolume and
+    convert folders to subvolumes. Schedule scrub and balance, watch device health and follow
+    every operation in Jobs.
+
+    Beta: tested in an Unraid 7.3.3 virtual machine and in Linux containers, not on a broad range
+    of physical hardware. Automation is off until you enable it, and deleting, rollback, restore
+    and device changes are refused until Destructive Mode is enabled in Settings. An enabled policy
+    with automatic deletion removes its own expired snapshots even while Destructive Mode is off.
+
+    Developed and maintained by d1-m4ss, using AI-assisted coding tools.
+  </Overview>
+  <ExtraSearchTerms>btrfs snapshots subvolume btrbk replication restore file manager scrub balance</ExtraSearchTerms>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/overview.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/subvolumes.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/file-manager.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/snapshot-policy.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/maintenance.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/docs/images/jobs.png</Screenshot>
+</Plugin>

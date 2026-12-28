@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "btrbk": {
+    "version": "0.32.7",
+    "path": "src/vendor/btrbk/btrbk",
+    "sha256": "f727fe0c46fa7bd835fa4f1bf13eee66e2685d0c505c7e5f41ed930fde3a9358",
+    "source": "https://github.com/digint/btrbk/blob/v0.32.7/btrbk",
+    "license": "GPL-3.0-or-later",
+    "license_path": "src/vendor/btrbk/COPYING",
+    "unchanged": true
+  },
+  "native_helper": {
+    "source": "src/native/btrd-fs.c",
+    "build": "tools/build-helper.sh",
+    "linux_only": true,
+    "required_kernel_apis": [
+      "openat2",
+      "statx",
+      "open_tree",
+      "move_mount",
+      "mount_setattr",
+      "mount_namespace",
+      "pid_namespace",
+      "btrfs_ioctl",
+      "pidfd_open",
+      "pidfd_send_signal",
+      "fanotify_FAN_REPORT_TARGET_FID",
+      "name_to_handle_at"
+    ]
+  },
+  "runtime_required": [
+    "perl",
+    "btrfs",
+    "mount",
+    "sh",
+    "readlink",
+    "rsync",
+    "getfacl",
+    "setfacl"
+  ],
+  "optional": [
+    "ssh",
+    "mbuffer",
+    "zstd"
+  ],
+  "supported_btrfs_progs": [
+    "6.14",
+    "7.1",
+    "7.3"
+  ],
+  "automation_default": false,
+  "runtime_requirements": {
+    "php_minimum": "8.3",
+    "btrfs_binary_candidates": [
+      "/usr/bin/btrfs",
+      "/usr/sbin/btrfs",
+      "/sbin/btrfs",
+      "/bin/btrfs"
+    ],
+    "remote_requires": [
+      "ssh"
+    ],
+    "buffer_controls_require": [
+      "mbuffer"
+    ]
+  }
+}

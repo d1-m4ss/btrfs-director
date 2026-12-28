@@ -1,0 +1,106 @@
+<?xml version="1.0" standalone="yes"?>
+<PLUGIN name="btrfs.director" author="d1-m4ss" version="@VERSION@" min="7.3.3" icon="btrfs.director.png" launch="Main/BTRFSDirector" pluginURL="@PLUGIN_URL@">
+<CHANGES>@CHANGES@</CHANGES>
+<FILE Run="/bin/bash"><INLINE><![CDATA[
+set -euo pipefail
+exec 2>&1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[[ $(id -u) = 0 && $(uname -s) = Linux && $(uname -m) = x86_64 ]] || { echo 'BTRFS Director requires root on Linux x86_64'; exit 1; }
+plugins=/usr/local/emhttp/plugins
+live=$plugins/btrfs.director
+settings=/boot/config/plugins/btrfs.director
+[[ -d "$plugins" && ! -L "$plugins" && ! -L "$live" && ! -L "$settings" ]] || { echo 'Director namespace requires inspection'; exit 1; }
+for parent in /usr /usr/local /usr/local/emhttp "$plugins" /boot /boot/config /boot/config/plugins; do
+ [[ -d "$parent" && ! -L "$parent" && $(stat -c %u "$parent") = 0 ]] || exit 1
+ mode=$(stat -c %a "$parent"); (( (8#$mode & 0022) == 0 )) || { echo 'Writable installer ancestor rejected'; exit 1; }
+done
+stage=$(mktemp -d "$plugins/.btrd-stage-XXXXXX")
+old=$plugins/.btrd-previous-$$
+activated=0
+favorites=/usr/local/emhttp/webGui/scripts/restore_favorites
+finish() {
+ status=$?
+ trap - EXIT
+ if (( status != 0 )); then
+  echo 'BTRFS Director activation failed; settings and storage were preserved.'
+  if [[ -d "$old" ]]; then
+   if (( activated == 0 )); then mv -- "$old" "$live";
+   # The new code never read the settings, which still name the previous helper, and upgrade has stopped that one.
+   elif cmp -s "$stage/settings.before" "$settings/settings.json" && ! cmp -s "$old/native/btrd-fs" "$live/native/btrd-fs"; then
+    mv -- "$live" "$stage/failed-code"
+    mv -- "$old" "$live"
+    "$live/scripts/btrd-plugin-hook" start || true
+   elif "$live/scripts/btrd-plugin-hook" stop; then
+    mv -- "$live" "$stage/failed-code"
+    mv -- "$old" "$live"
+    "$live/scripts/btrd-plugin-hook" start || true
+   else echo "Active code and previous code retained for inspection: $old"; exit "$status"; fi
+  fi
+ fi
+ case "$stage" in "$plugins"/.btrd-stage-*) rm -rf -- "$stage";; *) exit 1;; esac
+ exit "$status"
+}
+trap finish EXIT
+base64 -d > "$stage/payload.tgz" <<'BTRD_PAYLOAD'
+@PAYLOAD_BASE64@
+BTRD_PAYLOAD
+printf '%s  %s\n' '@PAYLOAD_SHA256@' "$stage/payload.tgz" | sha256sum -c -
+tar --no-same-owner --same-permissions -xzf "$stage/payload.tgz" -C "$stage"
+"$stage/btrfs.director/scripts/btrd-plugin-hook" preflight
+if [[ -e "$settings" ]]; then
+ [[ -d "$settings" && $(stat -c %u "$settings") = 0 && $(stat -c %a "$settings") = 700 ]] || { echo 'Existing Director settings permissions require inspection'; exit 1; }
+else mkdir -m0700 -- "$settings"; fi
+if [[ -e "$live" ]]; then
+ [[ -d "$live" && ! -e "$old" ]] || exit 1
+ # Unraid's Favorites writes a mark into the Menu line of a page. Versions up to 2026.12.27.3 take that for damage and
+ # refuse to be upgraded, so it is taken out here. Unraid's own script, run after every install, puts it back.
+ for page in "$live"/*.page; do
+  if [[ -f "$page" && ! -L "$page" ]] && head -n 1 -- "$page" | grep -q '^Menu=".* MyFavorites"$'; then
+   sed -i '1s/ MyFavorites"$/"/' -- "$page"
+  fi
+ done
+ "$live/scripts/btrd-plugin-hook" upgrade
+ if [[ -f "$settings/settings.json" ]]; then cp -- "$settings/settings.json" "$stage/settings.before"; fi
+ mv -- "$live" "$old"
+fi
+mv -- "$stage/btrfs.director" "$live"
+activated=1
+known=0
+if [[ -s "$settings/settings.json" ]]; then known=1; fi
+if ! "$live/scripts/btrd-plugin-hook" install; then
+ # At boot Unraid moves a plugin whose install fails to plugins-error, and it would be gone. One that ran before and
+ # only could not start stays installed and paused: the array start tries again, and the page says why.
+ if [[ -d "$old" || "$known" = 0 ]]; then exit 1; fi
+ if [[ -x "$favorites" ]]; then "$favorites" || true; fi
+ echo 'BTRFS Director is installed but paused. It starts again with the array; the reason is on its page.'
+ exit 0
+fi
+if [[ -d "$old" ]]; then rm -rf -- "$old"; fi
+if [[ -x "$favorites" ]]; then "$favorites" || true; fi
+echo 'BTRFS Director installed. Open Main / BTRFS Director. New automation remains disabled.'
+]]></INLINE></FILE>
+<FILE Run="/bin/bash" Method="remove"><INLINE><![CDATA[
+set -euo pipefail
+exec 2>&1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $(id -u) = 0 ]] || exit 1
+live=/usr/local/emhttp/plugins/btrfs.director
+[[ ! -L "$live" ]] || { echo 'Director namespace requires inspection'; exit 1; }
+state=/boot/config/plugins/btrfs.director/state
+if [[ -d "$live" ]]; then
+ "$live/scripts/btrd-plugin-hook" remove || { echo 'BTRFS Director was not removed. Wait until its jobs, including device operations, have ended, then remove it again.'; exit 1; }
+ rm -rf -- "$live"
+fi
+echo 'BTRFS Director code removed. Settings, snapshots, receives and recovery evidence were preserved.'
+keys=()
+for folder in "$state/credentials" "$state/ssh"; do
+ if compgen -G "$folder/*" >/dev/null; then keys+=("$folder"); fi
+done
+if (( ${#keys[@]} )); then
+ echo "SSH private keys remain on the flash drive, in: ${keys[*]}"
+ echo 'A new installation of BTRFS Director uses them again. Flash backups contain them.'
+ echo "To delete them for good, run: rm -r -- ${keys[*]}"
+fi
+]]></INLINE></FILE>
+</PLUGIN>

@@ -1,0 +1,7 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {call} from '../php-runtime.mjs';
+const oldBoot='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',boot='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const old={fsid:'11111111-1111-1111-1111-111111111111',uuid:'22222222-2222-2222-2222-222222222222',subvol_id:'256',path_token:'aG9tZQ',mount_identity:{boot_id:oldBoot,root_token:'L21udC9wb29s',mount_id:'25',device:'0:9'}};
+const fresh={...old,mount_identity:{...old.mount_identity,boot_id:boot,mount_id:'37',device:'0:11'}};
+const inventory=ref=>({complete:true,filesystems:[{subvolumes:[{ref}]}]});
+test('trusted reboot rebind changes ephemeral mounts only for the same permanent identity and path',async()=>{assert.deepEqual(await call('btrdRebindStableRef',[old,inventory(fresh),boot]),fresh);for(const bad of [{...fresh,uuid:oldBoot},{...fresh,path_token:'b3RoZXI'},{...fresh,mount_identity:{...fresh.mount_identity,root_token:'L21udC9vdGhlcg'}}])await assert.rejects(call('btrdRebindStableRef',[old,inventory(bad),boot]),{code:'REBIND_REVIEW_REQUIRED'});});
+test('same-boot mount replacement and ambiguous rebind remain blocked',async()=>{await assert.rejects(call('btrdRebindStableRef',[{...old,mount_identity:{...old.mount_identity,boot_id:boot}},inventory(fresh),boot]),{code:'IDENTITY_CHANGED'});const dup=inventory(fresh);dup.filesystems.push(dup.filesystems[0]);await assert.rejects(call('btrdRebindStableRef',[old,dup,boot]),{code:'REBIND_REVIEW_REQUIRED'});});

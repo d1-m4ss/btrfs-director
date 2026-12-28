@@ -1,0 +1,40 @@
+Menu="/boot/config/plugins/btrfs.director/btrfs.director.cfg menu_location=Main:2"
+Title="BTRFS Director"
+Icon="btrfs.director.png"
+Tag="btrfs.director.png"
+---
+<?php
+$btrd_vars=@parse_ini_file('/var/local/emhttp/var.ini');
+$btrd_csrf=$var['csrf_token']??$btrd_vars['csrf_token']??'';
+$btrd_display=$display??(@parse_ini_file('/boot/config/plugins/dynamix/dynamix.cfg',true)['display']??[]);
+$btrd_host_theme=in_array($btrd_display['theme']??'',['black','gray','white','azure'],true)?$btrd_display['theme']:'';
+// The Non-tabbed Main view stacks every plugin block, so only there the workspace can be collapsed.
+$btrd_menu_location=(@parse_ini_file('/boot/config/plugins/btrfs.director/btrfs.director.cfg')['menu_location']??'Main:2')==='Utilities'?'Utilities':'Main:2';
+$btrd_request_uri=(string)($_SERVER['REQUEST_URI']??'');
+$btrd_page_name=is_array($myPage??null)&&is_string($myPage['name']??null)?$myPage['name']:(is_string($name??null)?$name:'');
+$btrd_on_main_overview=$btrd_request_uri!==''
+ ?(preg_match('~^/Main/?(?:\?|$)~i',$btrd_request_uri)===1&&($btrd_page_name===''||$btrd_page_name==='Main'))
+ :($btrd_page_name==='Main');
+$btrd_collapsible=(string)($btrd_display['tabs']??'0')==='1'&&$btrd_menu_location==='Main:2'&&$btrd_on_main_overview;
+$btrd_datetime=['timeZone'=>date_default_timezone_get(),'dateFormat'=>$btrd_display['date']??'%d-%m-%Y','timeFormat'=>$btrd_display['time']??'%T'];
+// A browser keeps its cached copy across a plugin upgrade, and every packaged file has the same fixed time:
+// the link must change with the content. The page is eval()'d by Unraid, so __DIR__ is not this folder.
+$btrd_root=($docroot??'/usr/local/emhttp');
+$btrd_asset=static function(string $name)use($btrd_root):string{
+ $url='/plugins/btrfs.director/frontend/'.$name;$file=$btrd_root.$url;
+ $hash=is_file($file)&&is_readable($file)?@hash_file('sha256',$file):false;
+ return $hash===false?$url:$url.'?v='.substr($hash,0,12);
+};
+?>
+<link rel="stylesheet" href="<?= $btrd_asset('tokens.css') ?>">
+<link rel="stylesheet" href="<?= $btrd_asset('components.css') ?>">
+<link rel="stylesheet" href="<?= $btrd_asset('BTRDWorkspace.css') ?>">
+<main id="btrfs-director" aria-label="BTRFS Director"><p role="status">Loading BTRFS Director…</p></main>
+<script src="<?= $btrd_asset('BTRDWorkspace.js') ?>"></script>
+<script>
+(function(){
+const csrf=<?= json_encode($btrd_csrf,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+const api=async(action,payload,request)=>{const body=new URLSearchParams({action,payload:JSON.stringify(payload),csrf_token:csrf});const response=await fetch('/plugins/btrfs.director/backend/BTRDApi.php',{method:'POST',body,headers:{'X-CSRF-Token':csrf,'X-BTRD-CSRF-Token':csrf},credentials:'same-origin',cache:'no-store',signal:request?.signal});const data=await response.json();if(!response.ok||!data.ok)throw Object.assign(new Error(data.error?.message||'Request failed'),data.error);return data.result;};
+const app=btrdCreateWorkspace({root:document.getElementById('btrfs-director'),api,theme:'auto',hostTheme:<?= json_encode($btrd_host_theme,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,dateTime:<?= json_encode($btrd_datetime,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,collapsible:<?= json_encode($btrd_collapsible) ?>});app.refresh();window.addEventListener('pagehide',()=>app.stop(),{once:true});
+})();
+</script>

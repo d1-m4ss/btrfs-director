@@ -1,0 +1,243 @@
+/* Modern Dense Infra base components — copied from design/components.css, scoped to #btrfs-director. */
+/* Modern Dense Infra — base components
+   Requires tokens.css. Uses ONLY var(--…) tokens: no raw colors here.
+   Class prefix: .ui-  (rename freely; keep one authoritative rule per component —
+   never append "override" rules later in the file, that is how dead hover/danger states appear). */
+
+/* ---------- Base ---------- */
+#btrfs-director, #btrfs-director *, #btrfs-director *::before, #btrfs-director *::after{ box-sizing: border-box; }
+#btrfs-director{
+  min-height: 100vh;
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: var(--font-size-base)/var(--line-height) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+#btrfs-director .ui-mono, #btrfs-director code, #btrfs-director pre, #btrfs-director kbd{ font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+#btrfs-director .ui-muted{ color: var(--text-muted); }
+#btrfs-director .ui-secondary{ color: var(--text-secondary); }
+#btrfs-director a{ color: var(--accent); text-decoration: none; }
+#btrfs-director a:hover{ text-decoration: underline; }
+#btrfs-director :focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* ---------- App shell ---------- */
+#btrfs-director .ui-shell{ display: grid; grid-template-columns: 224px minmax(0,1fr); min-height: 100vh; }
+#btrfs-director .ui-sidebar{ background: var(--bg-sidebar); border-right: var(--border-width) solid var(--border-subtle); padding: var(--space-6) var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); }
+#btrfs-director .ui-brand{ display: flex; align-items: center; gap: var(--space-5); padding: var(--space-4) var(--space-4) var(--space-8); font-weight: 600; }
+#btrfs-director .ui-nav-item{
+  position: relative; display: flex; align-items: center; gap: var(--space-5);
+  height: var(--control-height); padding: 0 var(--space-5); border-radius: var(--radius-sm);
+  font: inherit; color: var(--text-secondary); font-weight: 500; cursor: pointer; border: 0; background: transparent; width: 100%; text-align: left;
+}
+#btrfs-director .ui-nav-item:hover{ background: var(--bg-surface-hover); color: var(--text-primary); }
+#btrfs-director .ui-nav-item[aria-current="page"], #btrfs-director .ui-nav-item.is-active{ background: var(--bg-selected); color: var(--text-primary); font-weight: 600; }
+#btrfs-director .ui-nav-item[aria-current="page"]::before, #btrfs-director .ui-nav-item.is-active::before{
+  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--accent);
+}
+#btrfs-director .ui-main{ min-width: 0; display: flex; flex-direction: column; }
+#btrfs-director .ui-topbar{ display: flex; align-items: center; gap: var(--space-6); height: 48px; padding: 0 var(--space-9); border-bottom: var(--border-width) solid var(--border-subtle); }
+#btrfs-director .ui-breadcrumb{ display: flex; gap: var(--space-4); color: var(--text-secondary); font-size: var(--font-size-sm); }
+#btrfs-director .ui-breadcrumb > :last-child{ color: var(--text-primary); font-weight: 600; }
+#btrfs-director .ui-page{ width: 100%; max-width: var(--content-max-width); margin: 0 auto; padding: var(--space-10) var(--space-9); display: flex; flex-direction: column; gap: var(--space-6); }
+#btrfs-director .ui-pagehead{ display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-8); }
+#btrfs-director .ui-pagehead h1{ margin: 0; font-size: var(--font-size-title); font-weight: 600; letter-spacing: -.2px; line-height: 1.25; }
+#btrfs-director .ui-pagehead p{ margin: var(--space-1) 0 0; color: var(--text-secondary); }
+
+/* ---------- Buttons ---------- */
+#btrfs-director .ui-btn{
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3);
+  height: var(--control-height); padding: 0 var(--space-6); border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary);
+  font: 500 var(--font-size-sm)/1 var(--font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+#btrfs-director .ui-btn:hover:not(:disabled){ background: var(--bg-surface-hover); border-color: var(--border-strong); }
+#btrfs-director .ui-btn:active:not(:disabled){ background: var(--bg-selected); }
+#btrfs-director .ui-btn:disabled{ opacity: .5; cursor: not-allowed; }
+#btrfs-director .ui-btn svg{ width: 16px; height: 16px; flex: none; }
+#btrfs-director .ui-btn--sm{ height: var(--control-height-sm); padding: 0 var(--space-5); font-size: var(--font-size-xs); }
+
+/* Primary: accent fill + WHITE text. Max one per screen / dialog. */
+#btrfs-director .ui-btn--primary{ background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+#btrfs-director .ui-btn--primary:hover:not(:disabled){ background: var(--accent-hover); border-color: var(--accent-hover); }
+#btrfs-director .ui-btn--primary:active:not(:disabled){ background: var(--accent-active); border-color: var(--accent-active); }
+
+/* Ghost: toolbars, icon buttons, row actions */
+#btrfs-director .ui-btn--ghost{ background: transparent; border-color: transparent; color: var(--text-secondary); }
+#btrfs-director .ui-btn--ghost:hover:not(:disabled){ background: var(--bg-surface-hover); border-color: transparent; color: var(--text-primary); }
+
+/* Danger (soft): any destructive entry point */
+#btrfs-director .ui-btn--danger{ background: var(--bg-surface); border-color: var(--danger-border); color: var(--danger-text); }
+#btrfs-director .ui-btn--danger:hover:not(:disabled){ background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+#btrfs-director .ui-btn--danger:active:not(:disabled){ background: var(--danger-bg); filter: brightness(.9); }
+
+/* Danger (filled): ONLY the final "confirm destroy" button */
+#btrfs-director .ui-btn--danger-fill{ background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); font-weight: 600; }
+#btrfs-director .ui-btn--danger-fill:hover:not(:disabled){ background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
+#btrfs-director .ui-btn--danger-fill:active:not(:disabled){ filter: brightness(.9); }
+
+#btrfs-director .ui-icon-btn{ width: var(--control-height); padding: 0; }
+
+/* ---------- Form controls ---------- */
+#btrfs-director .ui-field{ display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+#btrfs-director .ui-field > label, #btrfs-director .ui-label{ font-size: var(--font-size-xs); color: var(--text-secondary); font-weight: 500; }
+#btrfs-director .ui-input, #btrfs-director .ui-select, #btrfs-director .ui-textarea{
+  height: var(--control-height); padding: 0 var(--space-5); width: 100%; min-width: 0;
+  background: var(--bg-input); color: var(--text-primary);
+  border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-sm);
+  font: var(--font-size-base) var(--font-ui);
+}
+#btrfs-director .ui-textarea{ height: auto; min-height: 80px; padding: var(--space-4) var(--space-5); }
+#btrfs-director .ui-input::placeholder, #btrfs-director .ui-textarea::placeholder{ color: var(--text-muted); }
+#btrfs-director .ui-input:hover:not(:disabled):not(:focus), #btrfs-director .ui-select:hover:not(:disabled):not(:focus), #btrfs-director .ui-textarea:hover:not(:disabled):not(:focus){ border-color: var(--text-muted); }
+#btrfs-director .ui-input:focus-visible, #btrfs-director .ui-select:focus-visible, #btrfs-director .ui-textarea:focus-visible{ outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring-soft); }
+#btrfs-director .ui-input:disabled, #btrfs-director .ui-select:disabled, #btrfs-director .ui-textarea:disabled{ opacity: .5; cursor: not-allowed; }
+#btrfs-director .ui-select{ appearance: none; padding-right: 30px; background: var(--bg-input) var(--icon-chevron) no-repeat right 10px center / 12px 8px; }
+#btrfs-director .ui-check{ display: inline-flex; align-items: center; gap: var(--space-4); cursor: pointer; }
+#btrfs-director .ui-check input{ width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+
+/* Toolbar: one line on desktop, wraps on narrow; bottom-aligned so buttons line up with labelled selects */
+#btrfs-director .ui-toolbar{ display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4) var(--space-5); }
+#btrfs-director .ui-toolbar > .ui-spacer{ flex: 1; }
+
+/* ---------- Badges / status ---------- */
+#btrfs-director .ui-badge{
+  display: inline-flex; align-items: center; gap: var(--space-2); height: 22px; padding: 0 var(--space-4);
+  border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-strong);
+  background: var(--bg-subtle); color: var(--text-secondary); font-size: var(--font-size-xs); font-weight: 600; white-space: nowrap;
+}
+#btrfs-director .ui-badge--success{ background: var(--success-bg); border-color: var(--success-border); color: var(--success-text); }
+#btrfs-director .ui-badge--warning{ background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+#btrfs-director .ui-badge--danger{ background: var(--danger-bg);  border-color: var(--danger-border);  color: var(--danger-text); }
+#btrfs-director .ui-dot{ width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex: none; }
+#btrfs-director .ui-dot--success{ background: var(--success); } #btrfs-director .ui-dot--warning{ background: var(--warning); } #btrfs-director .ui-dot--danger{ background: var(--danger); }
+
+/* Non-clickable counters ("Selected: 0") are plain text, never a button */
+#btrfs-director .ui-counter{ font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-secondary); }
+
+/* ---------- Cards / panels ---------- */
+#btrfs-director .ui-card{ background: var(--bg-surface); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-md); padding: var(--space-6) var(--space-7); min-width: 0; }
+#btrfs-director .ui-card__title{ margin: 0 0 var(--space-4); font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .03em; color: var(--text-secondary); }
+#btrfs-director .ui-card__head{ display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-6); }
+
+/* Grids: rows that should line up MUST share column math (same columns + same gap) */
+#btrfs-director .ui-grid-2{ display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--space-6); align-items: start; }
+#btrfs-director .ui-metrics{ display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: var(--space-6); }
+#btrfs-director .ui-metric--wide{ grid-column: span 2; } /* 4 columns + span 2 keeps edges aligned with a .ui-grid-2 row below */
+#btrfs-director .ui-metric span{ display: block; font-size: var(--font-size-xs); color: var(--text-secondary); }
+#btrfs-director .ui-metric strong{ display: block; margin-top: var(--space-2); font-size: 22px; font-weight: 600; line-height: 1.2; }
+#btrfs-director .ui-metric small{ display: block; margin-top: var(--space-2); font-size: var(--font-size-xs); color: var(--text-secondary); }
+
+/* Key / value list: labels in UI font, technical values in mono */
+#btrfs-director .ui-kv{ display: grid; grid-template-columns: minmax(0,max-content) minmax(0,1fr); gap: var(--space-3) var(--space-8); margin: 0; align-items: baseline; }
+#btrfs-director .ui-kv dt{ color: var(--text-muted); font-size: var(--font-size-xs); }
+#btrfs-director .ui-kv dd{ margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#btrfs-director .ui-kv dd.is-technical{ font-family: var(--font-mono); font-size: var(--font-size-sm); }
+
+/* Fixed-column rows (e.g. pool list): every row uses the same template so columns align across rows */
+#btrfs-director .ui-row-fixed{ display: grid; grid-template-columns: minmax(0,1fr) 84px 56px 120px; gap: var(--space-5); align-items: center; padding: var(--space-4) 0; border-top: var(--border-width) solid var(--border-subtle); }
+#btrfs-director .ui-row-fixed > :last-child{ justify-self: end; text-align: right; white-space: nowrap; }
+
+/* ---------- Tabs ---------- */
+#btrfs-director .ui-tabs{ display: flex; gap: var(--space-1); border-bottom: var(--border-width) solid var(--border-subtle); overflow-x: auto; }
+#btrfs-director .ui-tab{ display: inline-flex; align-items: center; gap: var(--space-3); height: 34px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; color: var(--text-secondary); font: 500 var(--font-size-base) var(--font-ui); cursor: pointer; position: relative; white-space: nowrap; }
+#btrfs-director .ui-tab:hover{ color: var(--text-primary); background: var(--bg-surface-hover); }
+#btrfs-director .ui-tab[aria-selected="true"]{ color: var(--text-primary); font-weight: 600; background: var(--bg-selected); }
+#btrfs-director .ui-tab:active:not(:disabled){ background: var(--bg-selected); }
+#btrfs-director .ui-tab:disabled{ opacity: .5; cursor: not-allowed; }
+#btrfs-director .ui-tab:focus-visible{ outline-offset: -2px; } /* .ui-tabs scrolls, an outer outline would be clipped */
+#btrfs-director .ui-tab[aria-selected="true"]::after{ content: ""; position: absolute; left: var(--space-4); right: var(--space-4); bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px; }
+
+/* ---------- Segmented chips (pool / scope switcher) ---------- */
+#btrfs-director .ui-chip{ display: inline-flex; align-items: center; gap: var(--space-4); height: var(--control-height); padding: 0 var(--space-6); border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); font: 500 var(--font-size-sm) var(--font-ui); cursor: pointer; }
+#btrfs-director .ui-chip:hover:not(:disabled):not([aria-pressed="true"]){ border-color: var(--border-strong); color: var(--text-primary); }
+#btrfs-director .ui-chip:active:not(:disabled){ background: var(--bg-surface-hover); }
+#btrfs-director .ui-chip:disabled{ opacity: .5; cursor: not-allowed; }
+#btrfs-director .ui-chip[aria-pressed="true"]{ background: var(--bg-selected); border-color: var(--accent); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ---------- Tree ---------- */
+#btrfs-director .ui-tree{ list-style: none; margin: 0; padding: 0; }
+#btrfs-director .ui-tree-row{ display: flex; align-items: center; gap: var(--space-4); height: 30px; padding: 0 var(--space-4); border-radius: var(--radius-sm); color: var(--text-primary); font-family: var(--font-mono); font-size: var(--font-size-sm); cursor: pointer; }
+#btrfs-director .ui-tree-row:hover{ background: var(--bg-surface-hover); }
+#btrfs-director .ui-tree-row:focus-visible{ outline-offset: -2px; } /* rows need tabindex="0" role="treeitem" */
+#btrfs-director .ui-tree-row[aria-selected="true"]{ background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--accent); }
+#btrfs-director .ui-tree-row > .ui-tree-size{ margin-left: auto; color: var(--text-muted); font-size: var(--font-size-xs); }
+
+/* ---------- Table ---------- */
+#btrfs-director .ui-table-wrap{ background: var(--bg-surface); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-md); overflow: auto; }
+#btrfs-director .ui-table{ width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+#btrfs-director .ui-table th{ text-align: left; padding: var(--space-4) var(--space-6); background: var(--bg-subtle); color: var(--text-secondary); font-size: var(--font-size-xs); font-weight: 600; white-space: nowrap; border-bottom: var(--border-width) solid var(--border-subtle); }
+#btrfs-director .ui-table td{ padding: var(--space-5) var(--space-6); border-bottom: var(--border-width) solid var(--border-subtle); vertical-align: middle; }
+#btrfs-director .ui-table tr:last-child td{ border-bottom: 0; }
+#btrfs-director .ui-table tbody tr:hover td{ background: var(--bg-surface-hover); }
+#btrfs-director .ui-table tbody tr[aria-selected="true"] td{ background: var(--bg-selected); }
+#btrfs-director .ui-table tbody tr[aria-selected="true"] td:first-child{ box-shadow: inset 2px 0 0 var(--accent); }
+#btrfs-director .ui-table td.is-num, #btrfs-director .ui-table th.is-num{ text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+#btrfs-director .ui-table td.is-technical{ font-family: var(--font-mono); }
+#btrfs-director .ui-table .ui-cell-sub{ display: block; margin-top: var(--space-1); font-family: var(--font-ui); font-size: var(--font-size-xs); color: var(--text-muted); } /* prose under a technical name */
+
+/* ---------- Action list + Danger zone ---------- */
+#btrfs-director .ui-actions{ background: var(--bg-surface); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
+#btrfs-director .ui-actions__title{ margin: 0; padding: var(--space-5) var(--space-8); font-size: var(--font-size-xs); font-weight: 600; color: var(--text-secondary); border-bottom: var(--border-width) solid var(--border-subtle); }
+#btrfs-director .ui-action{ display: grid; grid-template-columns: 18px minmax(0,1fr) 14px; gap: var(--space-1) var(--space-6); align-items: center; width: 100%; padding: var(--space-6) var(--space-8); border: 0; border-top: var(--border-width) solid var(--border-subtle); background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
+#btrfs-director .ui-action:first-of-type{ border-top: 0; }
+#btrfs-director .ui-action > svg:first-child{ grid-row: 1 / 3; color: var(--text-secondary); width: 16px; height: 16px; }
+#btrfs-director .ui-action__name{ font-weight: 600; }
+#btrfs-director .ui-action__desc{ grid-column: 2; font-size: var(--font-size-xs); color: var(--text-secondary); }
+#btrfs-director .ui-action__chev{ grid-column: 3; grid-row: 1 / 3; color: var(--text-muted); width: 14px; height: 14px; }
+#btrfs-director .ui-action:focus-visible{ outline-offset: -2px; } /* .ui-actions clips overflow */
+#btrfs-director .ui-action:hover:not(:disabled){ background: var(--bg-surface-hover); }
+#btrfs-director .ui-action:hover:not(:disabled) > svg:first-child{ color: var(--text-primary); }
+#btrfs-director .ui-action:active:not(:disabled){ background: var(--bg-selected); }
+#btrfs-director .ui-action:disabled{ opacity: .5; cursor: not-allowed; }
+#btrfs-director .ui-actions--danger{ border-color: var(--danger-border); }
+#btrfs-director .ui-actions--danger .ui-actions__title{ background: var(--danger-bg); color: var(--danger-text); border-bottom: 0; padding-bottom: var(--space-1); }
+#btrfs-director .ui-actions--danger .ui-actions__note{ margin: 0; padding: 0 var(--space-8) var(--space-4); background: var(--danger-bg); color: var(--text-secondary); font-size: var(--font-size-xs); border-bottom: var(--border-width) solid var(--danger-border); }
+#btrfs-director .ui-actions--danger .ui-action, #btrfs-director .ui-actions--danger .ui-action > svg:first-child, #btrfs-director .ui-actions--danger .ui-action:hover:not(:disabled) > svg:first-child{ color: var(--danger-text); }   /* icon stays red on hover too */
+#btrfs-director .ui-actions--danger .ui-action:hover:not(:disabled){ background: var(--danger-bg); }
+#btrfs-director .ui-actions--danger .ui-action:active:not(:disabled){ background: var(--danger-bg); filter: brightness(.9); }
+
+/* ---------- Notices ---------- */
+#btrfs-director .ui-notice{ display: flex; gap: var(--space-5); padding: var(--space-5) var(--space-6); border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-subtle); background: var(--bg-subtle); color: var(--text-primary); font-size: var(--font-size-sm); }
+#btrfs-director .ui-notice--warning{ border-color: var(--warning-border); background: var(--warning-bg); }
+#btrfs-director .ui-notice--danger{ border-color: var(--danger-border);  background: var(--danger-bg); }
+#btrfs-director .ui-notice--success{ border-color: var(--success-border); background: var(--success-bg); }
+#btrfs-director .ui-notice__title{ font-weight: 600; }
+#btrfs-director .ui-notice--warning .ui-notice__title{ color: var(--warning-text); }
+#btrfs-director .ui-notice--danger  .ui-notice__title{ color: var(--danger-text); }
+
+/* ---------- Progress ---------- */
+#btrfs-director .ui-progress{ display: block; width: min(460px, 100%); height: 6px; border: 0; border-radius: var(--radius-pill); background: var(--progress-track); overflow: hidden; appearance: none; -webkit-appearance: none; }
+#btrfs-director .ui-progress::-webkit-progress-bar{ background: var(--progress-track); border-radius: var(--radius-pill); }
+#btrfs-director .ui-progress::-webkit-progress-value{ background: var(--accent); border-radius: var(--radius-pill); }
+#btrfs-director .ui-progress::-moz-progress-bar{ background: var(--accent); border-radius: var(--radius-pill); }
+
+/* ---------- Modal ---------- */
+#btrfs-director .ui-modal{ width: min(720px, calc(100vw - 16px)); max-height: min(820px, calc(100dvh - 16px)); padding: 0; border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-modal); display: flex; flex-direction: column; }
+#btrfs-director .ui-modal:not([open]){ display: none; }
+#btrfs-director .ui-modal::backdrop{ background: var(--overlay); }
+#btrfs-director .ui-modal__head{ display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); padding: var(--space-6) var(--space-9); border-bottom: var(--border-width) solid var(--border-subtle); }
+#btrfs-director .ui-modal__head h2{ margin: 0; font-size: var(--font-size-dialog-title); font-weight: 600; }
+#btrfs-director .ui-modal__body{ padding: var(--space-8) var(--space-9); overflow: auto; display: flex; flex-direction: column; gap: var(--space-6); }
+#btrfs-director .ui-modal__foot{ display: flex; justify-content: flex-end; gap: var(--space-4); padding: var(--space-6) var(--space-9); border-top: var(--border-width) solid var(--border-subtle); }
+
+/* Destructive confirmation block: neutral facts vs. danger warning, never green */
+#btrfs-director .ui-confirm-danger{ padding: var(--space-6) var(--space-8); border: var(--border-width) solid var(--danger-border); border-radius: var(--radius-md); background: var(--danger-bg); }
+#btrfs-director .ui-confirm-danger h3{ margin: 0 0 var(--space-4); font-size: var(--font-size-base); color: var(--danger-text); }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 760px){
+  .ui-shell { grid-template-columns: minmax(0,1fr); }
+  .ui-sidebar { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: var(--border-width) solid var(--border-subtle); padding: var(--space-3) var(--space-4); }
+  .ui-brand { display: none; }
+  .ui-nav-item { width: auto; flex: none; }
+  .ui-page { padding: var(--space-8) var(--space-6); }
+  .ui-pagehead { flex-direction: column; }
+  .ui-grid-2 { grid-template-columns: minmax(0,1fr); }
+  .ui-metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .ui-metric--wide { grid-column: 1 / -1; }
+  .ui-modal__head, .ui-modal__body, .ui-modal__foot { padding-left: var(--space-6); padding-right: var(--space-6); }
+}
+@media (prefers-reduced-motion: reduce) { #btrfs-director *{ transition: none !important; } }

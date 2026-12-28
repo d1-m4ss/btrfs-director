@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+<!-- BTRFS Director: original local artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
+<rect width="256" height="256" rx="56" fill="#ea580c"/><g stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><rect x="60" y="66" width="48" height="40" rx="10"/><path d="M84 106v66a14 14 0 0 0 14 14h32 M84 138h46"/><rect x="130" y="120" width="60" height="32" rx="9"/><rect x="130" y="170" width="60" height="32" rx="9"/><path d="M143 62h47v47 M190 62l-46 46" transform="translate(3 -6)"/></g></svg>

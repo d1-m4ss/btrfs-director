@@ -1,0 +1,8 @@
+Menu="Utilities"
+Cond="(@parse_ini_file('/boot/config/plugins/btrfs.director/btrfs.director.cfg')['menu_location']??'Main:2')!='Utilities'"
+Title="BTRFS Director"
+Icon="btrfs.director.png"
+Tag="btrfs.director.png"
+---
+<p><a href="/Main/BTRFSDirector?section=settings">Open integrated BTRFS Director settings</a></p>
+<script>window.location.replace('/Main/BTRFSDirector?section=settings');</script>

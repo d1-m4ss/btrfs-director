@@ -1,0 +1,197 @@
+/* Modern Dense Infra — design tokens
+   Source of truth for every color, font, radius, spacing and shadow.
+   Components (components.css or your own) consume ONLY these semantic tokens.
+   Themes switch by setting data-theme on <html> (or the outermost themed element):
+     black (default) · gray · white · azure · auto (follows OS light/dark)
+   Raw HEX/RGB values live in this file and nowhere else.
+   Origin: ZFS Director 2026.12.20.2. */
+
+#btrfs-director,
+#btrfs-director[data-palette="black"] {
+  /* Typography — fonts are NOT bundled; Inter/JetBrains Mono are used when installed */
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-base: 13px;
+  --font-size-sm: 12px;
+  --font-size-xs: 11px;
+  --font-size-title: 22px;
+  --font-size-dialog-title: 16px;
+  --line-height: 1.45;
+
+  /* Geometry */
+  --radius-sm: 6px;   /* buttons, inputs, badges, sidebar items, tree rows */
+  --radius-md: 8px;   /* cards, tables, modals */
+  --radius-pill: 999px;
+  --border-width: 1px;
+  --control-height: 32px;
+  --control-height-sm: 28px;
+  --content-max-width: 1040px; /* readable column for dashboards / lists */
+
+  /* Spacing scale */
+  --space-0: 1px;  --space-1: 2px;  --space-2: 4px;  --space-3: 6px;  --space-4: 8px;
+  --space-5: 10px; --space-6: 12px; --space-7: 14px; --space-8: 16px; --space-9: 20px;
+  --space-10: 24px; --space-11: 32px; --space-12: 40px; --space-13: 48px; --space-14: 64px;
+
+  /* Elevation: only popovers and modals get shadows */
+  --shadow-popover: 0 8px 24px rgba(0,0,0,.45), 0 1px 4px rgba(0,0,0,.3);
+  --shadow-modal: 0 18px 50px rgba(0,0,0,.55), 0 2px 10px rgba(0,0,0,.35);
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%2371717a' stroke-width='1.8'/%3E%3C/svg%3E");
+
+  /* Surfaces (zinc) */
+  --bg-canvas: #09090b;
+  --bg-sidebar: #111114;
+  --bg-subtle: #111114;
+  --bg-surface: #18181b;
+  --bg-surface-hover: #202024;
+  --bg-selected: #27272a;
+  --bg-input: #111114;
+  --border-subtle: #27272a;
+  --border-strong: #3f3f46;
+
+  /* Text — muted is tuned to pass 4.5:1 on surface, subtle AND selected; do not lighten/darken casually */
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8d8d97;
+  --text-disabled: #52525b;
+
+  /* Accent — use sparingly: one primary button per screen, links, focus ring, 2px active indicator */
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-active: #1d4ed8;
+  --accent-fg: #ffffff;
+  /* Filled buttons: white on --accent of the dark themes is only 3.7:1 */
+  --accent-fill: #2563eb; --accent-fill-hover: #1d4ed8; --accent-fill-active: #1e40af;
+  --accent-on-selected: #93c5fd;
+  --focus-ring: #3b82f6;
+  --focus-ring-soft: rgba(59,130,246,.32);
+
+  /* The brand mark only: orange tells this Director from its blue ZFS neighbour. Controls keep --accent. */
+  --brand-mark: #ea580c;
+
+  /* Status — soft badges: ~12% background, ~25% border, readable text */
+  --success: #22c55e; --success-bg: rgba(34,197,94,.12); --success-border: rgba(34,197,94,.25); --success-text: #22c55e;
+  --warning: #f59e0b; --warning-bg: rgba(245,158,11,.12); --warning-border: rgba(245,158,11,.28); --warning-text: #f59e0b;
+  --danger: #ef4444;  --danger-bg: rgba(239,68,68,.12);  --danger-border: rgba(239,68,68,.28);  --danger-text: #f87171;
+  --danger-fill: #dc2626; --danger-fill-hover: #b91c1c; --on-danger: #ffffff; /* filled red: final destroy confirm only */
+
+  --progress-track: #27272a;
+  --overlay: rgba(0,0,0,.6);
+  --chart-1: #60a5fa; --chart-2: #a78bfa; --chart-3: #34d399; --chart-4: #fbbf24;
+
+  color-scheme: dark;
+}
+
+#btrfs-director[data-palette="gray"] {
+  --bg-canvas: #111114;
+  --bg-sidebar: #18181b;
+  --bg-subtle: #18181b;
+  --bg-surface: #1c1c20;
+  --bg-surface-hover: #26262b;
+  --bg-selected: #2e2e35;
+  --bg-input: #18181b;
+  --border-subtle: #2e2e35;
+  --border-strong: #484851;
+  --text-primary: #fafafa;
+  --text-secondary: #b4b4bd;
+  --text-muted: #9595a0;
+  --text-disabled: #5f5f68;
+  --progress-track: #2e2e35;
+  color-scheme: dark;
+}
+
+#btrfs-director[data-palette="azure"] {
+  --bg-canvas: #08111f;
+  --bg-sidebar: #0b1626;
+  --bg-subtle: #0b1626;
+  --bg-surface: #0f1d31;
+  --bg-surface-hover: #16283f;
+  --bg-selected: #1d3450;
+  --bg-input: #0b1626;
+  --border-subtle: #1b2f47;
+  --border-strong: #35516f;
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-disabled: #64748b;
+  --accent-on-selected: #bfdbfe;
+  --focus-ring: #60a5fa;
+  --focus-ring-soft: rgba(96,165,250,.32);
+  --progress-track: #1d3450;
+  --overlay: rgba(2,6,23,.62);
+  color-scheme: dark;
+}
+
+/* Light palette — shared by data-theme="white" and by "auto" when the OS is light */
+#btrfs-director[data-palette="white"] {
+  --bg-canvas: #fafafa;
+  --bg-sidebar: #f4f4f5;
+  --bg-subtle: #f4f4f5;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f4f4f5;
+  --bg-selected: #e4e4e7;
+  --bg-input: #ffffff;
+  --border-subtle: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #65656d;
+  --text-disabled: #a1a1aa;
+  --accent: #2563eb; --accent-hover: #1d4ed8; --accent-active: #1e40af; --accent-fg: #ffffff;
+  --accent-on-selected: #1d4ed8;
+  --focus-ring: #2563eb; --focus-ring-soft: rgba(37,99,235,.25);
+  --success: #16a34a; --success-bg: rgba(22,163,74,.10); --success-border: rgba(22,163,74,.28); --success-text: #166534;
+  --warning: #d97706; --warning-bg: rgba(217,119,6,.10); --warning-border: rgba(217,119,6,.28); --warning-text: #92400e;
+  --danger: #dc2626;  --danger-bg: rgba(220,38,38,.10);  --danger-border: rgba(220,38,38,.28);  --danger-text: #991b1b;
+  --progress-track: #e4e4e7;
+  --overlay: rgba(15,23,42,.45);
+  --shadow-popover: 0 8px 24px rgba(15,23,42,.14), 0 1px 4px rgba(15,23,42,.08);
+  --shadow-modal: 0 18px 50px rgba(15,23,42,.18), 0 2px 10px rgba(15,23,42,.08);
+  --chart-1: #2563eb; --chart-2: #7c3aed; --chart-3: #059669; --chart-4: #d97706;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  #btrfs-director[data-palette="auto"] {
+    --bg-canvas: #fafafa;
+    --bg-sidebar: #f4f4f5;
+    --bg-subtle: #f4f4f5;
+    --bg-surface: #ffffff;
+    --bg-surface-hover: #f4f4f5;
+    --bg-selected: #e4e4e7;
+    --bg-input: #ffffff;
+    --border-subtle: #e4e4e7;
+    --border-strong: #d4d4d8;
+    --text-primary: #18181b;
+    --text-secondary: #52525b;
+    --text-muted: #65656d;
+    --text-disabled: #a1a1aa;
+    --accent: #2563eb; --accent-hover: #1d4ed8; --accent-active: #1e40af; --accent-fg: #ffffff;
+    --accent-on-selected: #1d4ed8;
+    --focus-ring: #2563eb; --focus-ring-soft: rgba(37,99,235,.25);
+    --success: #16a34a; --success-bg: rgba(22,163,74,.10); --success-border: rgba(22,163,74,.28); --success-text: #166534;
+    --warning: #d97706; --warning-bg: rgba(217,119,6,.10); --warning-border: rgba(217,119,6,.28); --warning-text: #92400e;
+    --danger: #dc2626;  --danger-bg: rgba(220,38,38,.10);  --danger-border: rgba(220,38,38,.28);  --danger-text: #991b1b;
+    --progress-track: #e4e4e7;
+    --overlay: rgba(15,23,42,.45);
+    --shadow-popover: 0 8px 24px rgba(15,23,42,.14), 0 1px 4px rgba(15,23,42,.08);
+    --shadow-modal: 0 18px 50px rgba(15,23,42,.18), 0 2px 10px rgba(15,23,42,.08);
+    --chart-1: #2563eb; --chart-2: #7c3aed; --chart-3: #059669; --chart-4: #d97706;
+    color-scheme: light;
+  }
+}
+
+/* Auto (Unraid) follows the host page palette variables when Unraid provides them. */
+#btrfs-director[data-follow-host="true"]:not([data-palette="white"]):not([data-palette="azure"]) {
+  --bg-canvas: var(--background-color, #111114);
+  --bg-sidebar: var(--mild-background-color, #18181b);
+  --bg-subtle: var(--mild-background-color, #18181b);
+  --bg-surface: var(--mild-background-color, #18181b);
+  --border-subtle: var(--border-color, #27272a);
+}
+#btrfs-director[data-follow-host="true"][data-palette="white"] {
+  --bg-canvas: var(--background-color, #fafafa);
+  --bg-sidebar: var(--mild-background-color, #f4f4f5);
+  --bg-subtle: var(--mild-background-color, #f4f4f5);
+  --bg-surface: var(--mild-background-color, #ffffff);
+  --border-subtle: var(--border-color, #e4e4e7);
+}

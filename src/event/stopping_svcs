@@ -1,0 +1,5 @@
+#!/bin/sh
+# emhttpd shows what an event prints in the page footer and keeps it there, so the reply goes to syslog only.
+{ reply=$(/usr/local/emhttp/plugins/btrfs.director/scripts/btrd-plugin-hook stop 2>&1); code=$?; } 2>/dev/null
+{ printf '%s\n' "$reply" | /usr/bin/logger -t btrfs.director -S 8192; } >/dev/null 2>&1
+exit "$code"

@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {call} from '../php-runtime.mjs';
+test('runtime reports that it was never started without touching jobs or cron',async()=>{const r=await call('btrdRuntimeStatus',['/not-configured/settings.json']);assert.equal(r.code,'START_REQUIRED');assert.equal(r.state_ready,false);});
+test('no object may overlap the private state folder',async()=>{const ctx={paths:{state:'/boot/config/plugins/btrfs.director/state'}};for(const path of ['/boot/config/plugins/btrfs.director/state','/boot/config/plugins/btrfs.director/state/jobs','/boot'])await assert.rejects(call('btrdStateScopeGuard',[ctx,path]),{code:'STATE_SCOPE_FORBIDDEN'});assert.equal(await call('btrdStateScopeGuard',[ctx,'/mnt/pool/data']),true);});

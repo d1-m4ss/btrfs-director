@@ -1,0 +1,57 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {call} from '../php-runtime.mjs';
+test('new object names are a single explicit component and cannot select service state',async()=>{
+ assert.equal(await call('btrdObjectName',['Рабочие копии']),'Рабочие копии');
+ for(const name of ['../secret','/mnt/pool','a/b','.','..','.btrfs-director','a\ncommand',''])await assert.rejects(call('btrdObjectName',[name]),{code:'INVALID_NAME'});
+});
+test('group retains the original reviewed job while checking each selected identity',async()=>{
+ const {scenario}=await import('../php-runtime.mjs');
+ const ref={fsid:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',uuid:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',subvol_id:'256',path_token:'aG9tZQ',mount_identity:'m'};
+ const scope={objects:[ref,{...ref,uuid:'cccccccc-cccc-cccc-cccc-cccccccccccc',subvol_id:'257',path_token:'dm0'}],targets:[],exclusions:[]};
+ const r=await scenario(`$scope=json_decode('${JSON.stringify(scope)}',true);$payload=['ref'=>$scope['objects'][0],'name'=>'s','children'=>true];$review=btrdReviewCreate($ctx,'snapshot',['scope'=>$scope,'definition_revision'=>0,'request'=>$payload]);$job=btrdEnqueue($ctx,'snapshot',['scope'=>$scope,'definition_revision'=>0,'request_id'=>'group','payload'=>$payload,'review'=>$review['token']]);$ctx['handlers']['snapshot']=static function($context,$job){$context['active_job']=$job['id'];return btrdSnapshotGroup($context,$job);};return btrdWork($ctx,$job['id']);`,{files:{'/proc/self/mountinfo':''},settings:{auth:{authenticated:true,method:'POST',csrf_valid:true,session_id:'group'}}});
+ assert.equal(r.state,'recovery_required');assert.equal(r.children.length,2);assert.deepEqual(r.children.map(x=>x.code),['IDENTITY_CHANGED','IDENTITY_CHANGED']);
+});
+
+test('snapshot names are generated uniquely from the subvolume and UTC time; read-only snapshots are refused',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {scenario}=await import('../php-runtime.mjs');
+ const fsid='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',sourceUuid='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',snapUuid='cccccccc-cccc-cccc-cccc-cccccccccccc';
+ const mount={boot_id:'dddddddd-dddd-dddd-dddd-dddddddddddd',mount_id:'31',root_token:'L21udC9wb29s',device:'0:31'};
+ const root={fsid,uuid:sourceUuid,subvol_id:'5',ro:false,mount_id:'31',path_token:''};
+ const token=(p)=>Buffer.from(p).toString('base64url');
+ const row=(uuid,path,ro=false,subvol_id='256')=>({fsid,uuid,subvol_id,path_token:token(path),name:path,ro,mount_id:'31',otime:null});
+ const ref=(rowValue)=>({fsid,uuid:rowValue.uuid,subvol_id:rowValue.subvol_id,path_token:rowValue.path_token,mount_identity:mount});
+ const source=row(sourceUuid,'data/games',false,'256'),snapshot=row(snapUuid,'data/snap1',true,'257');
+ const reply=(operation,data)=>({schema:1,operation,ok:true,data});
+ const fixture=(subvolumes)=>({settings:{native_helper:'/helper',helper_sha256:createHash('sha256').update('verified').digest('hex'),auth:{authenticated:true,method:'POST',csrf_valid:true,session_id:'snap'}},files:{'/helper':'verified','/proc/self/mountinfo':'31 1 0:31 / /mnt/pool rw - btrfs /dev/vdb rw\n'},process_results:[reply('identity',{identity:root}),reply('list',{complete:true,subvolumes})]});
+ const pattern=/^data-games-2026-10-22-000000-256-[a-f0-9]{4}$/;
+ const name=await call('btrdSnapshotAutoName',[{$ctx:true},ref(source)]);
+ assert.match(name,pattern);
+ const again=await call('btrdSnapshotAutoName',[{$ctx:true},ref(source)]);
+ assert.match(again,pattern);assert.notEqual(again,name,'same-subvolume same-second names stay unique');
+ assert.match(await call('btrdSnapshotAutoName',[{$ctx:true},{path_token:token('Книги/日本')}]),/^Книги-日本-2026-10-22-000000-0-[a-f0-9]{4}$/u);
+ const long=await call('btrdSnapshotAutoName',[{$ctx:true},{path_token:token('я'.repeat(300))}]);
+ assert.ok(Buffer.byteLength(long)<=255);assert.match(long,/^я+.*-2026-10-22-000000-0-[a-f0-9]{4}$/u);
+ const slash=row(sourceUuid,'a/b',false,'256'),dash=row(sourceUuid,'a-b',false,'257');
+ assert.notEqual(await call('btrdSnapshotAutoName',[{$ctx:true},ref(slash)]),await call('btrdSnapshotAutoName',[{$ctx:true},ref(dash)]));
+ const intent=await call('btrdApiIntent',[{$ctx:true},{action:'snapshot',ref:ref(source)}],fixture([source]));
+ assert.match(intent.request.name,pattern);
+ const blank=await call('btrdApiIntent',[{$ctx:true},{action:'snapshot',ref:ref(source),name:'   '}],fixture([source]));
+ assert.match(blank.request.name,pattern);
+ const review=await call('btrdHttpMutation',['review',{action:'snapshot',ref:ref(source)},{$ctx:true}],fixture([source]));
+ assert.match(review.name,pattern);
+ assert.match(review.token,/^[a-f0-9]{48}\.[a-f0-9]{64}$/);
+ await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'snapshot',ref:ref(snapshot)}],fixture([source,snapshot])),{code:'READONLY_SOURCE'});
+ await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'create',ref:ref(snapshot),name:'new'}],fixture([source,snapshot])),{code:'READONLY_SOURCE'});
+ const fsRef={kind:'filesystem',fsid,subvol_id:'5',mount_identity:mount};
+ const roRoot=fixture([]);roRoot.process_results=[reply('identity',{identity:{...root,ro:true}}),reply('list',{complete:true,subvolumes:[]})];
+ await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'create',ref:fsRef,name:'new'}],roRoot),{code:'READONLY_SOURCE'});
+ const refused=await scenario(`$ref=json_decode('${JSON.stringify(ref(snapshot))}',true);$job=['id'=>'j1','scope'=>['objects'=>[$ref]],'payload'=>['ref'=>$ref,'name'=>'x']];try{btrdSubvolumeApply($ctx,'snapshot',$job,$job['payload']);return 'ACCEPTED';}catch(BTRDException $e){return $e->errorCode;}`,fixture([source,snapshot]));
+ assert.equal(refused,'READONLY_SOURCE');
+ const f=fixture([source]);f.process_results=[reply('identity',{identity:root}),reply('list',{complete:true,subvolumes:[source]}),reply('identity',{identity:root}),reply('list',{complete:true,subvolumes:[source]})];
+ const round=await scenario(`$ref=json_decode('${JSON.stringify(ref(source))}',true);$ctx['drain_start']=static function(){};$payload=['action'=>'snapshot','ref'=>$ref];$review=btrdHttpMutation('review',$payload,$ctx);$sent=$payload;$sent['name']=$review['name'];$job=btrdHttpMutation('execute',['token'=>$review['token'],'action'=>'snapshot','payload'=>$sent],$ctx)['job'];return ['review'=>$review['name'],'job'=>$job['payload']['name']];`,f);
+ assert.match(round.review,pattern);assert.equal(round.job,round.review);
+ const missing=await scenario(`$ref=json_decode('${JSON.stringify(ref(source))}',true);$payload=['action'=>'snapshot','ref'=>$ref];$review=btrdHttpMutation('review',$payload,$ctx);try{btrdHttpMutation('execute',['token'=>$review['token'],'action'=>'snapshot','payload'=>$payload],$ctx);return 'ACCEPTED';}catch(BTRDException $e){return $e->errorCode;}`,f);
+ assert.equal(missing,'REVIEW_SCOPE_CHANGED');
+});

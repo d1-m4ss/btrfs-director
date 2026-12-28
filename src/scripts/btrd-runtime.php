@@ -1,0 +1,6 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'||!function_exists('posix_geteuid')||posix_geteuid()!==0)exit(1);
+require_once dirname(__DIR__).'/include/BTRDTypes.php';foreach(glob(dirname(__DIR__).'/include/*.php')as$file)require_once$file;
+try{if($argc<2||$argc>3)btrdFail('INVALID_INPUT','Expected start|resume|stop|status|upgrade-stop|remove-stop and optional private settings path');$path=$argv[2]??'/boot/config/plugins/btrfs.director/settings.json';if(!str_starts_with($path,'/')||preg_match('~(^|/)\.\.(/|$)~',$path))btrdFail('INVALID_INPUT','Absolute settings path required');$result=match($argv[1]){'install-start'=>btrdRuntimeStart($path,true),'start'=>btrdRuntimeStart($path),'resume'=>btrdRuntimeStart($path,false,true),'stop'=>btrdRuntimeStop($path),'upgrade-stop'=>btrdRuntimeStop($path,true),'remove-stop'=>btrdRuntimeStop($path,false,true),'status'=>btrdRuntimeStatus($path),default=>btrdFail('INVALID_INPUT','Unknown runtime command')};echo json_encode($result,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,json_encode(['schema'=>1,'ok'=>false,'code'=>$e instanceof BTRDException?$e->errorCode:'RUNTIME_FAILED','message'=>$e instanceof BTRDException?$e->getMessage():'Lifecycle action failed'])."\n");exit(1);}

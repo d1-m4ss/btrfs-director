@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "source": "tests/gui/gallery.fixture.mjs with the demo names of tools/capture-screenshots.mjs; no real inventories or files",
+  "source_hashes": {
+    "src/frontend/BTRDWorkspace.js": "d0fdd5863a14041177a8fdaf7f10452ddbe8a4130a3d0c156d9588b7e2002b63",
+    "src/frontend/BTRDWorkspace.css": "d4f67906a45917d4856be8c3469a71aaadfda2084e44b4794e26cf3d9a77f906",
+    "src/frontend/tokens.css": "cbc6fc964644a477802004210f71473b8ccd789c30757939afde77f18d611955",
+    "src/frontend/components.css": "751e207ec0070eac25094b06da7208a3c9e2ab767b6c46a335ad3e7a9116b0f9"
+  },
+  "screenshots": [
+    {
+      "file": "overview.png",
+      "screen": "overview",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "8b25667b001846e81bae308245585957c501f6e950303981836560f7d283387f"
+    },
+    {
+      "file": "subvolumes.png",
+      "screen": "subvolume-overview",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "865096d47d5f108cbe7c104f10703bd75fcfbb9bae28c0594bcd2a05049cab07"
+    },
+    {
+      "file": "snapshots.png",
+      "screen": "subvolume-snapshots",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "8f1795e8cb22c54ed004fc9dc1dd26d0e27cd695fb3c35f45e2d42f2bef3c8ea"
+    },
+    {
+      "file": "snapshot-policy.png",
+      "screen": "policies",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "be941a1ca71a4d8075e69891dff04dba6f543ca7e93c15c8db9dc5bc78b6d078"
+    },
+    {
+      "file": "replication.png",
+      "screen": "replication",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "3506243ab2db8117266a268ca88d8f32086b15ffdc5c0a442ce8461be25b6472"
+    },
+    {
+      "file": "file-manager.png",
+      "screen": "file-manager",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "1fd4a21f644fcb4b456f95e8465377fbfc5b71e6c11d50820b943e32e4642ca8"
+    },
+    {
+      "file": "maintenance.png",
+      "screen": "maintenance-balance",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "d64af3b1a675a8ccbec8de95223bf5c76b8bef31eeca86fa08441282deb03897"
+    },
+    {
+      "file": "quota.png",
+      "screen": "quota-dialog",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "d02bc245e1ccb66854c2610e6b05f0406909cd4c6c47894c8be67d13d4a85c51"
+    },
+    {
+      "file": "jobs.png",
+      "screen": "jobs",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "70002cd66b90d3cd7505c928fc5c71c5a0f89cac9c9fae220c9f31b58da26657"
+    },
+    {
+      "file": "settings.png",
+      "screen": "settings-general",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "43a707dce95b48d2d409d9b1f2e4a23b9c55f3417a29b908477ca13be82ce029"
+    },
+    {
+      "file": "overview-light.png",
+      "screen": "overview",
+      "theme": "white",
+      "width": 1440,
+      "height": 980,
+      "sha256": "d3b4bba361f6e0009e80e55dc29438d8fa67e828e46d364630311de2f2d91ebb"
+    },
+    {
+      "file": "subvolumes-light.png",
+      "screen": "subvolume-overview",
+      "theme": "white",
+      "width": 1440,
+      "height": 980,
+      "sha256": "a4e29d9cbe40fc16ebb4251875cf260ee7bb6cc0b337b46e196e6f80031bc363"
+    },
+    {
+      "file": "scrub-running.png",
+      "screen": "maintenance-balance",
+      "theme": "black",
+      "width": 1440,
+      "height": 980,
+      "sha256": "9cacfa7ab5901a3dc233e2e6a449f6a305fce87a6349d9e5291e6810bbdfc63f"
+    }
+  ]
+}
