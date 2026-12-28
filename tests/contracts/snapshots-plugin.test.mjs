@@ -21,24 +21,24 @@ test('without the plugin nothing is reported and Enable works',async()=>{
  assert.deepEqual(await inspect({}),{plugin:false,blockers:[],code:null,message:null,enabled:true});
 });
 
-test('an installed plugin without a schedule is reported but does not block',async()=>{
+test('an installed plugin without a schedule has nothing to report',async()=>{
  const out=await inspect({...plg,[dir+'/subvol.cfg']:'',[dir+'/subvolsch.cfg']:'',[dir+'/empty.cron']:'# nothing\n\n'});
  assert.deepEqual(out,{plugin:true,blockers:[],code:null,message:null,enabled:true});
 });
 
-test('an active Snapshots schedule blocks Enable, names the plugin and says what to do',async()=>{
+// design notes: outside schedules are reported, Enable is never refused for them.
+test('an active Snapshots schedule is reported and Enable still works',async()=>{
  const out=await inspect({...plg,...cron});
- assert.equal(out.plugin,true);assert.deepEqual(out.blockers,[dir+'/home.cron']);assert.equal(out.code,'SNAPSHOTS_PLUGIN_ACTIVE');assert.equal(out.enabled,false);
- assert.match(out.message,/Snapshots plugin/);assert.match(out.message,/Plugins → Installed Plugins/);assert.match(out.message,/snapshots stay on disk/);
+ assert.deepEqual(out,{plugin:true,blockers:[dir+'/home.cron'],code:null,message:null,enabled:true});
 });
 
-test('after the plugin is removed its leftover settings no longer block',async()=>{
+test('after the plugin is removed its leftover settings are not reported',async()=>{
  assert.deepEqual(await inspect(cfg),{plugin:false,blockers:[],code:null,message:null,enabled:true});
 });
 
 test('the settings of an installed plugin are still inspected',async()=>{
  const out=await inspect({...plg,...cfg});
- assert.equal(out.plugin,true);assert.deepEqual(out.blockers,[dir+'/subvol.cfg']);assert.equal(out.code,'SNAPSHOTS_PLUGIN_ACTIVE');
+ assert.equal(out.plugin,true);assert.deepEqual(out.blockers,[dir+'/subvol.cfg']);assert.deepEqual([out.code,out.enabled],[null,true]);
 });
 
 // An ordinary Unraid crontab: plugin scripts live under /include/ directories.
@@ -51,28 +51,28 @@ const unraid=[
  '',
 ].join('\n');
 
-test('ordinary Unraid schedules, ZFS Director among them, do not block Enable',async()=>{
+test('ordinary Unraid schedules, ZFS Director among them, are not reported',async()=>{
  assert.deepEqual(await inspect({'/etc/cron.d/root':unraid}),{plugin:false,blockers:[],code:null,message:null,enabled:true});
 });
 
 test('a live Snapshots schedule in cron.d is recognised without the plugin file',async()=>{
  const line='0 1 * * * /usr/local/emhttp/plugins/snapshots/include/snapping.php "/mnt/cache/home" > /dev/null 2>&1 \n';
  const out=await inspect({'/etc/cron.d/root':unraid+line});
- assert.deepEqual(out.blockers,['/etc/cron.d/root']);assert.equal(out.code,'SNAPSHOTS_PLUGIN_ACTIVE');assert.equal(out.enabled,false);
+ assert.deepEqual(out.blockers,['/etc/cron.d/root']);assert.deepEqual([out.code,out.enabled],[null,true]);
 });
 
-test('a btrbk include directive still blocks Enable',async()=>{
+test('a btrbk include directive is still reported',async()=>{
  const out=await inspect({'/etc/btrbk/btrbk.conf':'timestamp_format long\n  include /etc/btrbk/conf.d/*.conf\n'});
- assert.deepEqual(out.blockers,['/etc/btrbk/btrbk.conf']);assert.equal(out.code,'EXTERNAL_OWNER');
+ assert.deepEqual(out.blockers,['/etc/btrbk/btrbk.conf']);assert.deepEqual([out.code,out.enabled],[null,true]);
 });
 
 test('a Snapshots schedule that cannot be read still names the plugin',async()=>{
  // A directory where a file is expected takes the same path as a symlink or an unreadable file.
  const out=await inspect({...plg,[dir+'/home.cron/inside']:''});
- assert.deepEqual(out.blockers,[dir+'/home.cron']);assert.equal(out.code,'SNAPSHOTS_PLUGIN_ACTIVE');
+ assert.deepEqual(out.blockers,[dir+'/home.cron']);assert.deepEqual([out.code,out.enabled],[null,true]);
 });
 
-test('only files that name a snapshot tool block Enable',async()=>{
+test('only files that name a snapshot tool are reported as active',async()=>{
  const parsed=await scenario(`
   $lines=json_decode(base64_decode('${Buffer.from(JSON.stringify([
    'include /etc/x.conf','0 1 * * * cd /x && source env',

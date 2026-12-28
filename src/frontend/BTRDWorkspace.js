@@ -91,7 +91,7 @@
       "Files were written during the operation. The original stays in place.",
     COPY_FAILED: "The copy could not be made.",
     NAMESPACE_CREATE_FAILED: "The copy could not be made.",
-    NAME_OCCUPIED: "A file with the needed name is in the way.",
+    NAME_OCCUPIED: "A file or folder with this name is already there.",
     PUBLISH_FAILED: "The rename was refused.",
     DELETE_INCOMPLETE:
       "The contents changed during deletion. The rest was kept.",
@@ -121,8 +121,6 @@
     DEVICE_NOT_CANCELLABLE: "A device operation is cancelled in Devices & Health, not here. Adding a device cannot be cancelled.",
     FILESYSTEM_NOT_MOUNTED: "This filesystem is not mounted.",
     DEVICE_STATE_UNKNOWN: "The state of the device operation cannot be read. Check it in Devices & Health.",
-    SNAPSHOTS_PLUGIN_ACTIVE:
-      "Snapshots plugin is installed and can create and delete the same snapshots. Remove it in Plugins → Installed Plugins so that only BTRFS Director manages them. Its existing snapshots stay on disk.",
     TURNED_OFF:
       "The job was turned off before this run started. Nothing was changed.",
     FILESYSTEM_READONLY: "The filesystem is read only.",
@@ -737,7 +735,42 @@
     let folderCache = new Map(),
       selectedFolder = null,
       paintTree = null;
+    // As ZFS Director keeps its directory listing: the choice survives a reload, in this browser. The names are
+    // kept with it, so that opening the page reads no directory and wakes no disk; Refresh reads them again.
     const folderListings = new Set();
+    try {
+      const stored = JSON.parse(
+        global.localStorage.getItem("btrd.folders") || "{}",
+      );
+      if (stored && typeof stored === "object" && !Array.isArray(stored))
+        for (const [key, names] of Object.entries(stored).slice(0, 500)) {
+          folderListings.add(key);
+          // Nothing stored (a read that failed, a very long list): empty until Refresh, never a read on page open.
+          folderCache.set(key, {
+            pending: false,
+            names:
+              Array.isArray(names) &&
+              names.every((name) => typeof name === "string")
+                ? names
+                : [],
+          });
+        }
+    } catch {}
+    function keepFolders() {
+      const stored = {};
+      for (const key of folderListings) {
+        const entry = folderCache.get(key);
+        stored[key] =
+          entry && Array.isArray(entry.names) && entry.names.length <= 2000
+            ? entry.names
+            : null;
+      }
+      try {
+        global.localStorage.setItem("btrd.folders", JSON.stringify(stored));
+      } catch {
+        // Browser storage is optional.
+      }
+    }
     const followedFolderJobs = new Map();
     const jobsInFlight = new Map();
     let protectionKind = "policy",
@@ -4172,6 +4205,7 @@
         .then(() => {
           entry.pending = false;
           if (stopped || cache !== folderCache) return;
+          if (folderCache.get(key) === entry) keepFolders();
           if (
             selectedFolder?.key === key &&
             !entry.failed &&
@@ -4192,6 +4226,7 @@
         loadFolders(object);
       }
       collapsed.delete(key);
+      keepFolders();
       render();
     }
     function selectFolder(object, name) {
@@ -4470,9 +4505,17 @@
       // Only what the user expanded is in the cache: nothing else reads folders.
       const listedFolders = (object) => {
         const key = folderKey(object);
-        if (!folderListings.has(key) || !folderCache.has(key)) return [];
+        if (!folderListings.has(key)) return [];
         if (filtering && (snapshotsOnly || !needle)) return [];
-        const names = loadFolders(object).names || [];
+        // A stored name may have become a subvolume since it was read: the inventory wins.
+        const base = isFilesystem(object) ? "" : object.name + "/";
+        const taken = new Set();
+        for (const row of selectedFs?.subvolumes || [])
+          if (row.name.startsWith(base) && !row.name.slice(base.length).includes("/"))
+            taken.add(row.name.slice(base.length));
+        const names = (loadFolders(object).names || []).filter(
+          (name) => !taken.has(name),
+        );
         return filtering
           ? names.filter((name) => name.toLocaleLowerCase().includes(needle))
           : names;
@@ -4551,7 +4594,7 @@
       };
       const folderRows = (object, depth) => {
         const key = folderKey(object);
-        if (!folderListings.has(key) || !folderCache.has(key)) return;
+        if (!folderListings.has(key)) return;
         const entry = loadFolders(object);
         if (!filtering && (entry.pending || entry.failed))
           rows.push({ kind: "note", depth, failed: entry.failed });
@@ -5141,7 +5184,30 @@
         );
         const spaceHost = el("div", undefined, { class: "btrd-space-host" });
         space.append(spaceHost);
-        renderSpaceSummary(spaceHost, fs, "Filesystem space (the whole filesystem).");
+        // Its own size: from the qgroup, else the background count the tree shows.
+        const counted = group ? null : fs?.sizes?.[object.ref.uuid];
+        const ownBytes = group
+          ? byteCount(group.referenced)
+          : counted?.total
+            ? byteCount(counted.total)
+            : null;
+        const own =
+          ownBytes === null
+            ? null
+            : {
+                bytes: ownBytes,
+                partial: !group && Boolean(counted.partial),
+                counted: !group,
+                title: group
+                  ? "Referenced " + group.referenced + " bytes"
+                  : countedTitle(object, fs, counted),
+              };
+        renderSpaceSummary(
+          spaceHost,
+          fs,
+          "Filesystem space (the whole filesystem).",
+          own,
+        );
         const sdl = el("dl", undefined, { class: "btrd-overview-values" });
         const refValue = group ? bytesNode(group.referenced) : "—";
         const excValue = group ? bytesNode(group.exclusive) : "—";
@@ -5346,11 +5412,71 @@
       wrap.append(table);
       return wrap;
     }
-    function spaceUsageNode(diagnostics) {
+    // The size of one subvolume against its filesystem: what it takes, what the rest takes, what is free.
+    function ownSpaceNode(capacity, own) {
+      const { used, available, total } = capacity;
+      const body = el("div", undefined, { class: "btrd-space-body" });
+      body.dataset.ownSpace = "";
+      const mine = Math.min(own.bytes, total);
+      const others = Math.max(0, Math.min(used, total) - mine);
+      const share = (mine / total) * 100;
+      const rest = share + (others / total) * 100;
+      const percent =
+        (own.partial ? "≥" : "") +
+        (share > 0 && share < 1 ? "<1%" : Math.round(share) + "%");
+      const otherColor = "color-mix(in srgb, var(--accent) 28%, var(--bg-subtle))";
+      const ring = el("div", undefined, { class: "btrd-space-ring" });
+      ring.setAttribute("role", "img");
+      ring.setAttribute(
+        "aria-label",
+        "This subvolume takes " + percent + " of the filesystem",
+      );
+      ring.style.background =
+        "conic-gradient(var(--accent) 0% " +
+        share.toFixed(4) +
+        "%, " +
+        otherColor +
+        " " +
+        share.toFixed(4) +
+        "% " +
+        rest.toFixed(4) +
+        "%, var(--bg-subtle) " +
+        rest.toFixed(4) +
+        "% 100%)";
+      const inside = el("div", undefined, { class: "btrd-space-ring-center" });
+      inside.append(el("strong", percent), el("span", "of filesystem"));
+      ring.append(inside);
+      const legend = el("div", undefined, { class: "btrd-space-legend" });
+      const part = (color, label, value, title) => {
+        const row = el("div", undefined, { class: "btrd-space-part" });
+        const dot = el("i");
+        dot.style.background = color;
+        const number = el("strong");
+        number.append(value);
+        if (title) row.title = title;
+        row.append(dot, el("span", label), number);
+        legend.append(row);
+      };
+      const ownValue = bytesNode(own.bytes);
+      part(
+        "var(--accent)",
+        "This subvolume",
+        own.partial ? el("span", "≥" + ownValue.textContent) : ownValue,
+        own.title,
+      );
+      part(otherColor, "Other data", bytesNode(others), "The rest of what the filesystem holds: other subvolumes, snapshots and metadata.");
+      part("var(--bg-subtle)", "Available", bytesNode(available), "Free space of the whole filesystem.");
+      body.append(ring, legend);
+      return body;
+    }
+    function spaceUsageNode(diagnostics, own = null) {
       const spaces = Array.isArray(diagnostics.spaces)
         ? diagnostics.spaces
         : [];
       const capacity = diagnosticsCapacity(diagnostics);
+      // A size counted from the files is before compression: larger than what the filesystem holds, it is no share.
+      if (own && capacity && capacity.total > 0 && own.bytes <= capacity.used)
+        return ownSpaceNode(capacity, own);
       const body = el("div", undefined, { class: "btrd-space-body" });
       let legend = null;
       if (capacity && capacity.total > 0) {
@@ -5884,8 +6010,8 @@
       card.append(body, check);
       return card;
     }
-    function renderSpaceSummary(container, fs, caption = "") {
-      if (caption)
+    function renderSpaceSummary(container, fs, caption = "", own = null) {
+      if (caption && !own)
         container.append(
           el("p", caption, "btrd-muted btrd-space-caption"),
         );
@@ -5918,7 +6044,33 @@
           container.append(el("p", "Space details unknown", "btrd-muted"));
           return;
         }
-        container.append(spaceUsageNode(diagnostics));
+        const capacity = diagnosticsCapacity(diagnostics);
+        const shared = own && capacity?.total > 0 && own.bytes <= capacity.used;
+        if (own && !shared)
+          container.append(
+            el("p", caption, "btrd-muted btrd-space-caption"),
+          );
+        container.append(spaceUsageNode(diagnostics, own));
+        if (own && !shared) {
+          const line = el(
+            "p",
+            "Files of this subvolume: " +
+              (own.partial ? "≥" : "") +
+              bytes(own.bytes) +
+              (own.counted ? ", before compression." : "."),
+            "btrd-muted",
+          );
+          line.dataset.ownSize = "";
+          container.append(line);
+        } else if (own?.counted) {
+          container.append(
+            el(
+              "p",
+              "The size of this subvolume is counted from its files, before compression, so the share is approximate.",
+              "btrd-muted",
+            ),
+          );
+        }
       });
     }
     function renderSpaceContent(container, fs) {
@@ -11480,8 +11632,9 @@ for (const snapshot of visible) {
       );
     }
     function deletionWords(d) {
-      if (!d.enabled) return "Paused — no scheduled creation or deletion.";
+      // The same word as in the list: deletion that is off is Off also while the schedule is paused.
       if (!d.cleanup) return "Off — snapshots remain until you delete them.";
+      if (!d.enabled) return "Paused — no scheduled creation or deletion.";
       if (noRetention(d.retention))
         return "On, but nothing is deleted: every Retain for is 0. Edit the retention first.";
       return (
@@ -11650,17 +11803,22 @@ for (const snapshot of visible) {
         actionsDiv,
       );
       // Above everything else on both pages, not inside the collapsed External sources block.
-      if (externalSources && externalSources.snapshots_plugin === true) {
-        const note = el("div", undefined, {
-          class: "btrd-notice",
-          "data-severity": "warning",
-          "data-snapshots-plugin": "",
-        });
+      // Decision of 2026-12-28 (external sources, warn): outside snapshot tools are named, nothing is refused.
+      const outside = (externalSources && Array.isArray(externalSources.blockers) ? externalSources.blockers : []).filter(
+        (blocker) => blocker && typeof blocker === "object",
+      );
+      if (outside.length) {
+        const names = [
+          ...new Set(outside.map((blocker) => (blocker.owner === "snapshots-plugin" ? "Snapshots plugin" : String(blocker.path || "")))),
+        ].filter(Boolean);
+        const note = el("div", undefined, { class: "btrd-notice", "data-outside-snapshots": "" });
         note.append(
-          el("strong", "Snapshots plugin is installed"),
+          el("strong", "Other snapshot tools found"),
           el(
             "p",
-            "It can create and delete snapshots of the same subvolumes on its own schedule. Remove it in Plugins → Installed Plugins so that only BTRFS Director manages them. Its existing snapshots stay on disk.",
+            names.slice(0, 3).join(", ") +
+              (names.length > 3 ? " and " + (names.length - 3) + " more" : "") +
+              ". They may create or delete snapshots on their own schedule. BTRFS Director does not stop them, and its automatic deletion removes only snapshots it created. If you do not want two sets of snapshots, turn one off.",
           ),
         );
         surface.append(note);
@@ -11780,7 +11938,7 @@ for (const snapshot of visible) {
         for (const label of kind === "policy"
           ? [
               "Subvolume / policy",
-              "Creation, retention & deletion",
+              "Schedule & retention",
               "Last execution",
               "Status",
             ]
@@ -11845,7 +12003,7 @@ for (const snapshot of visible) {
               small(d.name || d.id),
             );
             cell(
-              "Creation, retention & deletion",
+              "Schedule & retention",
               el("span", scheduleWords(d)),
               small("Retention: " + retentionWords(d)),
               small(
@@ -12062,16 +12220,16 @@ for (const snapshot of visible) {
         const buttons = el("div", undefined, { class: "btrd-buttons" });
         buttons.append(
           button("Inspect", () => inspectDefinition(current, kind), {
-            class: "btrd-ghost",
+            class: "btrd-secondary",
           }),
           button("Edit", () => definitionForm(kind, current), {
-            class: "btrd-ghost",
+            class: "btrd-secondary",
           }),
           button("Preview retention", () => retentionPreview(current), {
-            class: "btrd-ghost",
+            class: "btrd-secondary",
           }),
           button("Check with btrbk", () => btrbkCheck(current), {
-            class: "btrd-ghost",
+            class: "btrd-secondary",
           }),
         );
         buttons.append(
@@ -12098,7 +12256,8 @@ for (const snapshot of visible) {
                 current,
                 current.enabled ? "disable" : "enable",
               ),
-            { class: "btrd-ghost" },
+            // The next step of a definition that is off stands out; the rest look alike.
+            { class: current.enabled ? "btrd-secondary" : "btrd-primary" },
           ),
           button(
             kind === "policy" ? "Remove policy" : "Remove job",
@@ -13550,21 +13709,6 @@ for (const snapshot of visible) {
           existing ? Boolean(existing.enabled) : true,
         );
         activeInput.parentNode.classList.add("btrd-policy-active");
-        missedAlertInput = field(
-          gridPolicy,
-          "Notify if a scheduled run is missed",
-          "missed_alert",
-          "checkbox",
-          existing?.missed_alert !== false,
-        );
-        gridPolicy.append(
-          el(
-            "p",
-            "Alerts when no snapshot run completes for the schedule interval plus 25% (at least 1 hour), counted anew after a restart or after enabling. Notifications must also be enabled in Settings.",
-            "btrd-muted",
-          ),
-        );
-        if (notificationsOff) gridPolicy.append(el("p", ALERTS_OFF, "btrd-notice"));
       }
       let grid = wizard ? stepSource : gridPolicy;
       const nameInput = field(
@@ -13580,7 +13724,9 @@ for (const snapshot of visible) {
           if (
             !object.ro &&
             !isNamespace(object) &&
-            !String(object.name || "").startsWith(".btrfs-director/")
+            !String(object.name || "").startsWith(".btrfs-director/") &&
+            // A folder that holds snapshots (.snapshots, also of other tools) is not something to snapshot.
+            !/(^|\/)\.snapshots(\/|$)/.test(String(object.name || ""))
           )
             sources.push({
               value: object.ref.uuid,
@@ -13606,6 +13752,57 @@ for (const snapshot of visible) {
         sources,
         existing?.source?.uuid || "",
       );
+      // A new definition is named after its subvolume until the name is typed by hand.
+      if (!existing) {
+        const taken = new Set(
+          (protectionRows || []).filter((row) => row && (row.kind || "policy") === kind).map((row) => String(row.name || "")),
+        );
+        // "media", and "media 2" when a definition of this kind already has that name.
+        // The server counts bytes: a long folder name is cut on a character, with room for the number.
+        const clip = (text) => {
+          const encoder = new win.TextEncoder();
+          let kept = "";
+          for (const letter of text) {
+            if (encoder.encode(kept + letter).length > 100) break;
+            kept += letter;
+          }
+          return kept;
+        };
+        const sourceName = () => {
+          const base = clip((sourceInput.selectedOptions[0]?.textContent || "").split("/").filter(Boolean).pop() || "");
+          if (!base || !taken.has(base)) return base;
+          let n = 2;
+          while (taken.has(base + " " + n)) n++;
+          return base + " " + n;
+        };
+        let named = sourceName();
+        if (named) nameInput.value = named;
+        sourceInput.addEventListener("change", () => {
+          const next = sourceName();
+          if (next && (nameInput.value === named || nameInput.value.trim() === "")) nameInput.value = next;
+          if (next) named = next;
+        });
+      }
+      if (!wizard) {
+        // Under the row of the name and the subvolume, each on a line of its own.
+        missedAlertInput = field(
+          gridPolicy,
+          "Notify if a scheduled run is missed",
+          "missed_alert",
+          "checkbox",
+          existing?.missed_alert !== false,
+        );
+        missedAlertInput.parentNode.classList.add("btrd-policy-active");
+        const missedHint = el(
+          "p",
+          "Alerts when no snapshot run completes for the schedule interval plus 25% (at least 1 hour), counted anew after a restart or after enabling. Notifications must also be enabled in Settings.",
+          "btrd-muted",
+        );
+        missedHint.style.gridColumn = "1/-1";
+        missedHint.style.margin = "0";
+        gridPolicy.append(missedHint);
+        if (notificationsOff) gridPolicy.append(el("p", ALERTS_OFF, "btrd-notice"));
+      }
       let locals = null,
         remote = null;
       // Saved receivers the lists cannot offer: id -> label. Only Remove drops one.
@@ -13805,6 +14002,11 @@ for (const snapshot of visible) {
       const nextButton = button(
         "Next",
         () => {
+          // The name is on the first step: an empty one is said here, not three steps later.
+          const unnamed = step === 1 && nameInput.value.trim() === "";
+          errors.textContent = unnamed ? "Enter a job name." : "";
+          errors.hidden = !unnamed;
+          if (unnamed) return;
           if (step < 3) showStep(step + 1);
         },
         { class: "btrd-primary" },
@@ -14006,6 +14208,11 @@ for (const snapshot of visible) {
           await receiversReady;
           await hooks?.ready;
           const problem =
+            (nameInput.value.trim() === ""
+              ? wizard ? "Enter a job name." : "Enter a policy name."
+              : new win.TextEncoder().encode(nameInput.value).length > 120
+                ? "The name is too long. Shorten it."
+                : "") ||
             editor.problem() ||
             hooks?.problem() ||
             // As BTRD_BANDWIDTH of the server.

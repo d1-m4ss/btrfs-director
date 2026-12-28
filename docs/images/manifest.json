@@ -3,8 +3,8 @@
   "synthetic": true,
   "source": "tests/gui/gallery.fixture.mjs with the demo names of tools/capture-screenshots.mjs; no real inventories or files",
   "source_hashes": {
-    "src/frontend/BTRDWorkspace.js": "46c0d83bf8aeea4a562f75b47ced3868b9b9fb6ab0bf18ef785e1be9f1e7a04b",
-    "src/frontend/BTRDWorkspace.css": "d4f67906a45917d4856be8c3469a71aaadfda2084e44b4794e26cf3d9a77f906",
+    "src/frontend/BTRDWorkspace.js": "9e26e6cb4d411c8e0c22977d5a76a92c1efdd90e78fe57b91bd65acdf44f873d",
+    "src/frontend/BTRDWorkspace.css": "669a9e55e013818bfdeaeb873218f9c5fcaea7cd2709efca5753d3bc8b363153",
     "src/frontend/tokens.css": "cbc6fc964644a477802004210f71473b8ccd789c30757939afde77f18d611955",
     "src/frontend/components.css": "751e207ec0070eac25094b06da7208a3c9e2ab767b6c46a335ad3e7a9116b0f9"
   },
@@ -23,7 +23,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "865096d47d5f108cbe7c104f10703bd75fcfbb9bae28c0594bcd2a05049cab07"
+      "sha256": "90af558cf465540551d6f703690431e0e7fc9fe0f4383c8d614f539a659b8fee"
     },
     {
       "file": "snapshots.png",
@@ -39,7 +39,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "be941a1ca71a4d8075e69891dff04dba6f543ca7e93c15c8db9dc5bc78b6d078"
+      "sha256": "eea42158c8c0531488c061e657c124c8b0d7234b08b7dccd49f2f68b56c995d8"
     },
     {
       "file": "replication.png",
@@ -47,7 +47,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "3506243ab2db8117266a268ca88d8f32086b15ffdc5c0a442ce8461be25b6472"
+      "sha256": "058cb23fefebc28ff7ddb94ef14580fe9966dfe971d512bf662cf3ca1a9bfd05"
     },
     {
       "file": "file-manager.png",
@@ -103,7 +103,7 @@
       "theme": "white",
       "width": 1440,
       "height": 980,
-      "sha256": "a4e29d9cbe40fc16ebb4251875cf260ee7bb6cc0b337b46e196e6f80031bc363"
+      "sha256": "15ea89155f591767f672c990cc3ca49967c31807dcb8af740a3a976d4bcf601c"
     },
     {
       "file": "scrub-running.png",

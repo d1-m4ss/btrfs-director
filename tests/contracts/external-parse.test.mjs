@@ -92,11 +92,11 @@ const enable=files=>scenario(`
  try{return ['ok',btrdDefinitionControl($ctx,['id'=>'p1','revision'=>1,'action'=>'enable','token'=>$review['token']])['enabled']];}catch(BTRDException $e){return [$e->errorCode,$e->getMessage()];}`,
  {now:100000,files,settings:{paths:{state:'/state'},auth:{authenticated:true,method:'POST',csrf_valid:true,session_id:'one'}}});
 const jobs=count=>Object.fromEntries(Array.from({length:count},(_,i)=>['/etc/cron.d/job'+(i+1),'0 1 * * * root btrbk run secret-'+i+'\n']));
-const text=list=>'An outside schedule or script may manage the same snapshots: '+list+'. Turn it off or move its snapshot commands out, then enable this job again. Details: External sources below.';
 
-test('the refusal names the files to fix and never their content',async()=>{
- assert.deepEqual(await enable(jobs(1)),['EXTERNAL_OWNER',text('/etc/cron.d/job1')]);
- assert.deepEqual(await enable(jobs(5)),['EXTERNAL_OWNER',text('/etc/cron.d/job1, /etc/cron.d/job2, /etc/cron.d/job3 and 2 more')]);
+// design notes: outside schedules are listed on the page, Enable is not refused.
+test('outside snapshot schedules do not refuse Enable',async()=>{
+ assert.deepEqual(await enable(jobs(1)),['ok',true]);
+ assert.deepEqual(await enable(jobs(5)),['ok',true]);
 });
 test('a schedule that only runs other files does not refuse Enable',async()=>{
  assert.deepEqual(await enable({'/etc/cron.d/job1':'0 1 * * * root bash -c ". /boot/config/env; rsync a b"\n'}),['ok',true]);

@@ -56,7 +56,7 @@ test("a new policy opens with the ZFS layout and sensible values", async () => {
     /Step 1 of 2 · Choose settings\. Next, review and create the policy\./,
   );
   assert.equal(input(doc, "enabled").checked, true);
-  assert.equal(input(doc, "name").value, "Snapshot policy");
+  assert.equal(input(doc, "name").value, "apps", "named after the subvolume");
   assert.match(dialog(doc).textContent, /When to create snapshots/);
   assert.match(dialog(doc).textContent, /Old snapshot deletion/);
   for (const key of ["hourly", "daily"])
@@ -355,7 +355,7 @@ test("the replication schedule step uses the same periods and creates an active 
   await click(button(doc, "Next"));
   await click(button(doc, "Next"));
   assert.ok(period(doc, "daily"));
-  assert.equal(input(doc, "name").value, "Replication job");
+  assert.equal(input(doc, "name").value, "apps", "named after the subvolume");
   assert.equal(input(doc, "enabled").checked, true);
   await click(button(doc, "Review definition"));
   assert.equal(reviewRows(doc)["Snapshot creation"], "Daily at 03:00");

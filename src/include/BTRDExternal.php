@@ -6,8 +6,8 @@ function btrdExternalMatch(array $patterns,string $text): ?bool {
  return false;
 }
 /** Inspect configuration as data. This function never invokes a user script.
- * design notes: a file blocks Enable by what it says about snapshot tools,
- * not by how its shell is written. Every pattern is linear; one that PCRE cannot finish makes the file unknown. */
+ * design notes: a file is reported by what it says about snapshot tools,
+ * not by how its shell is written. Since 2026-12-28-external-sources-warn.ru.md it is shown and refuses nothing. Every pattern is linear; one that PCRE cannot finish makes the file unknown. */
 function btrdExternalParse(string $path,string $bytes): array {
  $record=['path'=>$path,'status'=>'inactive','reason'=>'No storage automation directives found'];
  $unreadable=['status'=>'unknown','reason'=>'Configuration cannot be inspected'];
@@ -44,13 +44,6 @@ function btrdExternalParse(string $path,string $bytes): array {
  $runs=btrdExternalMatch(['~(?<![\w./$-])(?<!\$\{)(?:include|source|eval)(?![\w./=-])~','%(?:^|[;&|({"\']|\b(?:then|do|else))[ \t]*+\\\\?\.[ \t]++(?=["\']?(?:[/\~$]|\./))%m'],$text);
  if($runs!==false)return array_replace($record,$runs?['status'=>'unchecked','reason'=>'Runs other files that were not checked']:$unreadable);
  return$record;
-}
-/** What a refused Enable says: the files to fix, never their content. */
-function btrdExternalRefusal(array $blockers): string {
- $paths=array_column($blockers,'path');
- if(!$paths)return 'Resolve external storage automation before enabling Director';
- $more=count($paths)-3;
- return 'An outside schedule or script may manage the same snapshots: '.implode(', ',array_slice($paths,0,3)).($more>0?' and '.$more.' more':'').'. Turn it off or move its snapshot commands out, then enable this job again. Details: External sources below.';
 }
 function btrdExternalInspect(array $ctx): array {
  $sources=$ctx['paths']['external_sources']??['/etc/btrbk.conf','/etc/btrbk/*.conf','/boot/config/plugins/btrbk/*','/boot/config/plugins/user.scripts/scripts/*/script','/etc/cron.d/*'];$records=[];$complete=true;

@@ -151,9 +151,43 @@ test("subvolume Space Management shows qgroup usage when accounting is consisten
   });
   t.after(() => view.close());
   const space = card(view.doc, "Space Management");
+  // Its own share of the filesystem, not the same filesystem numbers on every subvolume.
+  const own = space.querySelector("[data-own-space]");
+  assert.ok(own);
+  assert.match(own.querySelector(".btrd-space-ring").getAttribute("aria-label"), /^This subvolume takes 14% of the filesystem$/);
+  assert.match(own.textContent, /14%of filesystemThis subvolume1 GiBOther data3\.25 GiBAvailable3 GiB/);
+  assert.doesNotMatch(space.textContent, /Filesystem space \(the whole filesystem\)|Data · single/);
   assert.equal(value(space, "Referenced"), "1 GiB");
   assert.equal(value(space, "Exclusive"), "512 MiB");
   assert.equal(value(space, "Quota"), "Enabled · consistent");
+});
+
+test("subvolume Space Management follows the selected subvolume when sizes are counted without quotas", async (t) => {
+  const inv = inventoryWith([subvolume("data", "b"), subvolume("media", "c")]);
+  inv.filesystems[0].sizes = {
+    b: { total: "2147483648", counted_at: 1798000000 },
+    c: { total: "536870912", counted_at: 1798000000, partial: true },
+  };
+  const view = await openSubvolume(inv);
+  t.after(() => view.close());
+  const shown = () => card(view.doc, "Space Management").querySelector("[data-own-space]").textContent;
+  assert.match(shown(), /28%of filesystemThis subvolume2 GiBOther data2\.25 GiBAvailable3 GiB/);
+  await click(view.doc.querySelector('[data-ref-uuid="c"]'));
+  await flush();
+  assert.match(shown(), /≥7%of filesystemThis subvolume≥512 MiBOther data3\.75 GiBAvailable3 GiB/);
+  assert.match(card(view.doc, "Space Management").textContent, /counted from its files, before compression, so the share is approximate/);
+  assert.equal(value(card(view.doc, "Space Management"), "Referenced"), "—");
+});
+
+test("a counted size larger than the filesystem holds is shown as a size, not as a share", async (t) => {
+  const inv = inventoryWith([subvolume("data", "b")]);
+  inv.filesystems[0].sizes = { b: { total: "6442450944", counted_at: 1798000000 } };
+  const view = await openSubvolume(inv);
+  t.after(() => view.close());
+  const space = card(view.doc, "Space Management");
+  assert.equal(space.querySelector("[data-own-space]"), null);
+  assert.match(space.textContent, /Filesystem space \(the whole filesystem\)\./);
+  assert.equal(space.querySelector("[data-own-size]").textContent, "Files of this subvolume: 6 GiB, before compression.");
 });
 
 test("Take Snapshot dialog generates its name on review and sends it on confirm", async (t) => {

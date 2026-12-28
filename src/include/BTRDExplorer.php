@@ -79,6 +79,13 @@ function btrdDownloadInterrupted(array $ctx,string $token,string $state,int $sta
  btrdStateCas($ctx,'jobs','j'.substr(hash('sha256','download:'.$token),0,40),0,['schema'=>1,'type'=>'download','state'=>$state,'definition_revision'=>0,'definition_id'=>null,'scope'=>btrdScope(['objects'=>[$grant['ref']],'targets'=>[],'exclusions'=>[]]),'payload'=>[],'owner'=>'session:'.$grant['session_hash'],'created'=>$started,'updated'=>$now,'started_at'=>$started,'finished_at'=>$now,'stages'=>[['name'=>'transfer','time'=>$now,'evidence'=>$evidence]],'retained'=>[],
   'error'=>$cancelled?'DOWNLOAD_CANCELLED':'DOWNLOAD_INTERRUPTED','error_message'=>$cancelled?'The browser disconnected; the server transfer was interrupted.':'The file stream ended before all bytes were sent. Request a fresh download.']);
 }
+/** What holds a name directly inside a subvolume: 'folder', 'file' or 'subvolume'. Null when it is free, and when the listing could not be read: the create looks at the name again. */
+function btrdNameTaken(array $ctx,array $current,string $name): ?string {
+ try{$response=btrdExecConfined($ctx,'browse',['expected_scope'=>['roots'=>[btrdObjectRoot($current)]],'payload'=>['alias'=>'source/0','path_token'=>'']]);}catch(Throwable){return null;}
+ $entries=$response['data']['entries']??null;if(!is_array($entries))return null;
+ foreach($entries as$entry){if(!is_array($entry)||!is_string($entry['path_token']??null)||basename(btrdPathTokenDecode($entry['path_token']))!==$name)continue;return(($entry['boundary']??false)===true)?'subvolume':((($entry['type']??null)==='directory')?'folder':'file');}
+ return null;
+}
 /** Ordinary folders directly inside a subvolume, for the tree. Nested subvolumes come from the inventory. */
 function btrdDirectoryNames(array $ctx,array $ref): array {
  btrdReadAuth($ctx);$current=btrdCurrentRef($ctx,btrdScopeRef($ref));$response=btrdExecConfined($ctx,'browse',['expected_scope'=>['roots'=>[btrdObjectRoot($current)]],'payload'=>['alias'=>'source/0','path_token'=>'']]);$data=$response['data'];

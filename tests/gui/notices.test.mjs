@@ -64,7 +64,10 @@ async function turnedOffDefinitions() {
 const external = (installed) => {
   const listed = { path: "/etc/btrbk/listed.conf", status: "active", reason: "External snapshot or replication configuration found" };
   const extra = { path: "/etc/cron.d/unlisted", status: "unknown", reason: "Configuration cannot be inspected" };
-  return { complete: true, records: [listed], blockers: [listed, extra], snapshots_plugin: installed };
+  // Without outside tools nothing is found; an installed Snapshots plugin alone adds no blocker.
+  return installed
+    ? { complete: true, records: [listed], blockers: [listed, extra], snapshots_plugin: true }
+    : { complete: true, records: [], blockers: [], snapshots_plugin: false };
 };
 const job = (id, state, error) => ({
   id,
@@ -158,14 +161,15 @@ test(
         const { page, root, nav, errors } = await open(browser, width, theme, true, definitions);
         for (const [section, file] of [["Snapshot Policies", "policies"], ["Replication", "replication"]]) {
           await nav(section);
-          const note = root.locator("[data-snapshots-plugin]");
+          const note = root.locator("[data-outside-snapshots]");
           await note.waitFor();
-          assert.equal(await note.getAttribute("data-severity"), "warning");
-          assert.equal(await note.locator("strong").textContent(), "Snapshots plugin is installed");
+          assert.equal(await note.getAttribute("data-severity"), null, "a note, not a warning");
+          assert.equal(await note.locator("strong").textContent(), "Other snapshot tools found");
           assert.equal(
             await note.locator("p").textContent(),
-            "It can create and delete snapshots of the same subvolumes on its own schedule. Remove it in Plugins → Installed Plugins so that only BTRFS Director manages them. Its existing snapshots stay on disk.",
+            "/etc/btrbk/listed.conf, /etc/cron.d/unlisted. They may create or delete snapshots on their own schedule. BTRFS Director does not stop them, and its automatic deletion removes only snapshots it created. If you do not want two sets of snapshots, turn one off.",
           );
+          assert.equal(await note.locator("strong").evaluate((node) => getComputedStyle(node).display), "block", "the title on its own line");
           assert.equal(await note.evaluate((node) => Boolean(node.closest("details"))), false, "not collapsed");
           const [warning, metrics] = [await note.boundingBox(), await root.locator(".btrd-protection-metrics").boundingBox()];
           assert.ok(warning.y + warning.height <= metrics.y + 1, "warning above the counters");
@@ -233,7 +237,7 @@ test(
     for (const section of ["Snapshot Policies", "Replication"]) {
       await clean.nav(section);
       await clean.root.locator(".btrd-protection-metrics").waitFor();
-      assert.equal(await clean.root.locator("[data-snapshots-plugin]").count(), 0, section);
+      assert.equal(await clean.root.locator("[data-outside-snapshots]").count(), 0, section);
     }
     await clean.page.close();
   },

@@ -83,7 +83,7 @@ test("a policy row shows the schedule in words, the last run and its outcome", a
   ]);
   assert.deepEqual(headings(doc), [
     "Subvolume / policy",
-    "Creation, retention & deletion",
+    "Schedule & retention",
     "Last execution",
     "Status",
   ]);

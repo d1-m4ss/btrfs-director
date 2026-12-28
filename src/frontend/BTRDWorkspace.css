@@ -588,13 +588,13 @@ html:has(#btrfs-director dialog[open]), html:has(#btrfs-director dialog[open]) b
 #btrfs-director .btrd-notice,#btrfs-director .btrd-preview {margin:var(--space-5) 0;padding:9px 11px;border:var(--border-width) solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-subtle);color:var(--text-primary);font-size:12px;overflow-wrap:anywhere}
 #btrfs-director .btrd-error {margin:var(--space-5) 0;padding:9px 11px;border:var(--border-width) solid var(--danger-border);border-radius:var(--radius-sm);background:var(--danger-bg);color:var(--danger-text);font-size:12px;overflow-wrap:anywhere}
 #btrfs-director .btrd-notice[data-severity="warning"] {border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning-text)}
-#btrfs-director .btrd-notice[data-snapshots-plugin]>strong {display:block}
+#btrfs-director .btrd-notice[data-outside-snapshots]>strong {display:block}
 #btrfs-director .btrd-service-text {flex:1 1 12em;min-width:0;overflow-wrap:anywhere}
 #btrfs-director .btrd-service-text small {display:block;margin-top:var(--space-1);font-size:11px}
 #btrfs-director .btrd-service-text .btrd-service-error {color:var(--danger-text);font-weight:600}
 #btrfs-director .btrd-service-notice {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3) var(--space-5)}
 #btrfs-director [data-service-start][aria-disabled="true"] {opacity:.65;cursor:progress}
-#btrfs-director .btrd-notice[data-snapshots-plugin]>p {margin:var(--space-2) 0 0}
+#btrfs-director .btrd-notice[data-outside-snapshots]>p {margin:var(--space-2) 0 0}
 #btrfs-director .btrd-notice[data-severity="ok"] {border-color:var(--success-border);background:var(--success-bg);color:var(--success-text)}
 #btrfs-director .btrd-notice[data-severity="error"] {border-color:var(--danger-border);background:var(--danger-bg);color:var(--danger-text)}
 #btrfs-director .btrd-preview {border-left:3px solid var(--warning)}
@@ -709,6 +709,7 @@ html:has(#btrfs-director dialog[open]), html:has(#btrfs-director dialog[open]) b
 #btrfs-director .btrd-space-part strong {margin-left:auto;font-weight:500;white-space:nowrap;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-primary)}
 #btrfs-director .btrd-space-part i {width:8px;height:8px;border-radius:2px;flex:0 0 8px}
 #btrfs-director .btrd-space-part span {min-width:0;overflow-wrap:anywhere}
+#btrfs-director [data-own-space] .btrd-space-part i {box-shadow:inset 0 0 0 1px var(--border-strong)}
 #btrfs-director .btrd-space-values {margin-bottom:var(--space-4)}
 /* Datasets: Actions tab — compact structured action list with a separated Danger zone */
 #btrfs-director .btrd-actions {grid-template-columns:repeat(auto-fill,minmax(240px,1fr));display:flex;flex-direction:column;align-items:stretch;gap:var(--space-7);width:100%;max-width:none;margin:0}
@@ -1374,6 +1375,8 @@ html:has(#btrfs-director dialog[open]), html:has(#btrfs-director dialog[open]) b
 #btrfs-director .btrd-general-settings button { align-self:flex-start; justify-self:start; }
 /* The same panel inside a dialog, where the inspector is hidden: the dialog scrolls. */
 #btrfs-director .btrd-action-body .btrd-protection-inspector-body { max-height:none; overflow:visible; padding:0; }
+/* The review of a definition reads as text: sentences are not set in the monospace of paths. */
+#btrfs-director .btrd-action-body .btrd-protection-review dd { font-family:var(--font-ui); }
 #btrfs-director .btrd-action-body .btrd-protection-inspector-body .btrd-buttons { position:static; margin:var(--space-7) 0 0; padding:var(--space-6) 0 0; }
 /* A short label stays whole beside a long name. */
 #btrfs-director .btrd-tag {white-space:nowrap;flex:none}

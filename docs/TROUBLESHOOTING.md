@@ -36,7 +36,6 @@ after a reboot or when the worker could not be proved stopped.
 | `ARCHIVE_UNSUPPORTED_ENTRY` | The selection contains a special file or a link that leaves the snapshot. | Deselect the named path, or restore it instead of making a ZIP. |
 | `ARTIFACT_CHANGED`, `DOWNLOAD_*` | The prepared ZIP is gone or changed. | Prepare it again. ZIP files live in RAM and do not survive a reboot. |
 | `SETTINGS_LEGACY` | Settings of an earlier test build. | Follow [INSTALLATION.md](INSTALLATION.md#where-director-keeps-its-state). |
-| `SNAPSHOTS_PLUGIN_ACTIVE` | The Snapshots plugin manages the same snapshots. | Remove it in Plugins → Installed Plugins; its snapshots stay. |
 | `TIMEZONE_UNAVAILABLE` | The server has no data for the time zone of a schedule. | Choose an installed time zone. |
 
 ## Cases with a manual step

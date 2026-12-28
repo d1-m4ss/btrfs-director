@@ -10,7 +10,7 @@ function btrdRetentionEmpty(array $settings): bool {
 }
 function btrdDefinitionValidate(array $input): array {
  btrdFields($input,['id','revision','name','source','scope','timing','retention','targets','cleanup','template','kind','missed_alert','hooks','send_stream','bandwidth','snapshot_folder'],['name','source','scope','timing','retention','targets']);
- if(!is_string($input['name'])||$input['name']===''||strlen($input['name'])>120||preg_match('/[\x00-\x1f]/',$input['name']))btrdFail('INVALID_INPUT','Choose a short definition name');
+ if(!is_string($input['name'])||$input['name']===''||strlen($input['name'])>120||preg_match('/[\x00-\x1f]/',$input['name']))btrdFail('INVALID_INPUT','Enter a name that is not too long and has no line breaks.');
  $source=btrdObjectRef($input['source']);$scope=btrdScope($input['scope']);if(!in_array(btrdCanonical($source),array_map('btrdCanonical',$scope['objects']),true))btrdFail('INVALID_SCOPE','Source is outside reviewed scope');
  $id=$input['id']??bin2hex(random_bytes(16));if(!is_string($id)||!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D',$id))btrdFail('INVALID_INPUT','Invalid definition ID');
  if(!is_array($input['targets'])||!array_is_list($input['targets'])||count($input['targets'])>16)btrdFail('INVALID_INPUT','Invalid target list');
@@ -62,7 +62,7 @@ function btrdDefinitionControl(array $ctx,array $input): array {
  $proof=btrdReviewConsume($ctx,$input['token'],['scope'=>$d['scope'],'definition_revision'=>$d['revision'],'definition_id'=>$d['id'],'request'=>['action'=>$action]]);if($proof['evidence']['action']!=='definition-control')btrdFail('REVIEW_ACTION_CHANGED','Wrong definition review');
  if($action==='delete'){$remembered=btrdStateReadOptional($ctx,'last-results',$d['id']);foreach(btrdStateList($ctx,'jobs')as$job)if(($job['definition_id']??null)===$d['id']&&!in_array($job['state'],['completed','failed','cancelled'],true))btrdFail('DEFINITION_BUSY','Finish pending jobs before removing this definition');foreach(btrdStateList($ctx,'references')as$row)if(($row['kind']??null)==='replication-parent'&&($row['definition_id']??null)===$d['id'])btrdStateDelete($ctx,'references',$row['id'],$row['revision']);foreach(btrdStateList($ctx,'refused')as$row)if(($row['definition_id']??null)===$d['id'])btrdStateDelete($ctx,'refused',$row['id'],$row['revision']);btrdStateDelete($ctx,'definitions',$d['id'],$d['revision']);if($remembered!==null)btrdStateDelete($ctx,'last-results',$d['id'],$remembered['revision']);if(($d['enabled']??false)===true)btrdCronSync($ctx,false,false);return['id'=>$d['id'],'deleted'=>true];}
  $previous=$d;
- if($action==='enable'){$external=btrdExternalInspect($ctx);if(in_array('snapshots-plugin',array_column($external['blockers'],'owner'),true))btrdFail('SNAPSHOTS_PLUGIN_ACTIVE','Snapshots plugin is installed and can create and delete the same snapshots. Remove it in Plugins → Installed Plugins so that only BTRFS Director manages them. Its existing snapshots stay on disk.');if(!$external['complete']||$external['blockers'])btrdFail('EXTERNAL_OWNER',btrdExternalRefusal($external['blockers']));$d['enabled']=true;$d['grant']=btrdDefinitionGrant($d,($ctx['clock'])());}else{$d['enabled']=false;unset($d['grant']);}
+ if($action==='enable'){$d['enabled']=true;$d['grant']=btrdDefinitionGrant($d,($ctx['clock'])());}else{$d['enabled']=false;unset($d['grant']);}
  // A decision of the user replaces an earlier automatic stop after a mount change.
  unset($d['binding_blocked']);
  $saved=btrdStateCas($ctx,'definitions',$d['id'],$d['revision'],$d);

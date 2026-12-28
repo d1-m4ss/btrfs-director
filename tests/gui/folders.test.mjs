@@ -53,16 +53,56 @@ test("folders are listed in the tree only after they are asked for", async () =>
   close();
 });
 
-test("the filesystem root lists folders, and nothing is kept for the next visit", async () => {
+test("the filesystem root lists folders, and the choice is kept for the next visit without a disk read", async () => {
   const { doc, dom, calls, close } = await open();
   await tab(doc, "actions");
   await click(action(doc, "Show folders in tree"));
   assert.ok(row(doc, "appdata"));
-  // A stored list would make a later visit read directories, waking disks, on page open.
-  assert.equal(dom.window.localStorage.getItem("btrd.folders"), null);
+  assert.deepEqual(JSON.parse(dom.window.localStorage.getItem("btrd.folders")), { a: ["appdata"] });
   await click(row(doc, "data"));
   await flush();
   assert.equal(calls.filter((c) => c.action === "directories").length, 1);
+  // The next visit: the folders are in the tree again, from the stored names. Reading them would wake a sleeping disk.
+  const later = [];
+  const root = dom.window.document.createElement("main");
+  root.id = "btrfs-director";
+  doc.querySelector("#btrfs-director").replaceWith(root);
+  const app = dom.window.btrdCreateWorkspace({
+    root,
+    theme: "black",
+    api: async (name, payload) => {
+      later.push(name);
+      if (name === "inventory" || name === "refresh") return inv();
+      if (name === "directories") return { directories: ["appdata", "new-folder"], complete: true };
+      if (name === "quota_state") return { known: false, reason: "QUOTA_STATE_UNKNOWN" };
+      if (name === "definitions" || name === "credentials") return [];
+      return {};
+    },
+  });
+  await app.refresh();
+  await nav(doc, "Subvolumes");
+  assert.ok(row(doc, "appdata"), "kept folder row");
+  assert.equal(later.filter((name) => name === "directories").length, 0);
+  await click(doc.querySelector(".btrd-tree-node[data-ref-fsid]:not([data-ref-uuid])"));
+  await tab(doc, "actions");
+  assert.ok(action(doc, "Hide folders in tree"));
+  // A stored name that is a subvolume by now is not shown as a folder.
+  dom.window.localStorage.setItem("btrd.folders", JSON.stringify({ a: ["appdata", "data"], "a:b": null }));
+  const third = dom.window.document.createElement("main");
+  third.id = "btrfs-director";
+  root.replaceWith(third);
+  const again = dom.window.btrdCreateWorkspace({ root: third, theme: "black", api: async (name) => { later.push(name); return name === "inventory" || name === "refresh" ? inv() : name === "quota_state" ? { known: false, reason: "QUOTA_STATE_UNKNOWN" } : name === "definitions" || name === "credentials" ? [] : {}; } });
+  await again.refresh();
+  await nav(doc, "Subvolumes");
+  assert.equal([...doc.querySelectorAll(".btrd-tree-node")].filter((node) => node.querySelector(".btrd-node-label").textContent === "data").length, 1);
+  assert.ok(row(doc, "appdata"));
+  // A choice stored without names reads nothing on page open either.
+  assert.equal(later.filter((name) => name === "directories").length, 0);
+  await click(doc.querySelector(".btrd-tree-node[data-ref-fsid]:not([data-ref-uuid])"));
+  await tab(doc, "actions");
+  // Hiding forgets it.
+  await click(action(doc, "Hide folders in tree"));
+  assert.deepEqual(JSON.parse(dom.window.localStorage.getItem("btrd.folders")), { "a:b": [] });
   close();
 });
 

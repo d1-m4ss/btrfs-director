@@ -1,6 +1,6 @@
 # Known limitations
 
-This page lists behaviour to expect from version 2026.12.28.5.
+This page lists behaviour to expect from version 2026.12.29.1.
 
 ## Not verified
 
@@ -163,6 +163,9 @@ a licensed Unraid array have not been verified. See [TESTING.md](TESTING.md).
 - An interrupted rollback can be closed only while its filesystem is mounted. If the
   pool is gone for good, the plugin refuses updates until that job is closed;
   removing and installing the plugin again still works and keeps the record.
+- Another snapshot tool (the Snapshots plugin, a User Script, btrbk, snapper) is not
+  stopped and does not stop a policy: both keep working. BTRFS Director deletes only
+  snapshots it created itself, so two tools mean two sets of snapshots.
 
 ## Maintenance
 
