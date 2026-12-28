@@ -1,6 +1,6 @@
 # Known limitations
 
-This page lists behaviour to expect from version 2026.12.28.4.
+This page lists behaviour to expect from version 2026.12.28.5.
 
 ## Not verified
 
@@ -87,6 +87,10 @@ a licensed Unraid array have not been verified. See [TESTING.md](TESTING.md).
   array, disk operations work only if Unraid itself reports zero array slots.
 - A pulled disk is shown as missing for `sd`, `vd` and `nvme` device names only.
 - Read errors during a replace have not been reproduced on a real kernel.
+- Subvolumes behind a separate mount point inside a filesystem are not shown and not
+  managed. Docker with its data in a folder on Btrfs keeps the layers of images and
+  containers this way (`system/docker/btrfs`); the Subvolumes page says how many were
+  left out and where.
 
 ## Schedules of scrub and balance
 

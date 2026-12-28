@@ -4792,6 +4792,22 @@
           }),
         );
       }
+      // Subvolumes behind a nested mount point (Docker's layers) are counted, not listed.
+      for (const place of (selectedFs && selectedFs.skipped) || []) {
+        const count = Number(place.count) || 0;
+        if (count < 1) continue;
+        const many = count + " " + plural(count, "subvolume");
+        content.append(
+          el(
+            "p",
+            typeof place.path === "string"
+              ? many + " under " + place.path + (count === 1 ? " is" : " are") +
+                " not shown: that folder is mounted separately, the way Docker keeps its layers. BTRFS Director does not manage them."
+              : many + " behind other mount points " + (count === 1 ? "is" : "are") + " not shown.",
+            { class: "btrd-muted", "data-skipped-subvolumes": "" },
+          ),
+        );
+      }
       paintDetail();
       const waiting = !healthState.loaded || Boolean(quota && quota.pending);
       if (!waiting) return;

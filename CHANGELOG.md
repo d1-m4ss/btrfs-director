@@ -1,3 +1,8 @@
+### 2026.12.28.5
+
+- **Fix:** a filesystem with Docker data in a folder on Btrfs is no longer view-only. Docker mounts `system/docker/btrfs` on itself and keeps the layers of images and containers there as subvolumes; BTRFS Director could not read them and refused every change on that filesystem. These subvolumes are now left out, and the Subvolumes page says how many and where.
+- When the subvolume list cannot be read completely, the message names the subvolume and the reason.
+
 ### 2026.12.28.4
 
 First public release.

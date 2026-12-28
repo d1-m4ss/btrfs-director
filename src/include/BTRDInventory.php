@@ -23,6 +23,44 @@ function btrdMounts(string $text): array {
   $mounts[]=['path'=>$path,'device'=>$left[2],'mount_id'=>$left[0],'source'=>$right[1]??'','options'=>$left[5],'super_options'=>$super,'mount_flags'=>btrdMountFlags($left[5],$super)];
  }return$mounts;
 }
+/** A path for a message: control and broken bytes become "?", a long one keeps its end. */
+function btrdInventoryMissPath(string $path): string {
+ if(strlen($path)>300)$path='...'.preg_replace('/^[\x80-\xBF]+/','',substr($path,-300)); // not from the middle of a character
+ return preg_match('//u',$path)===1?preg_replace('/[\x00-\x1F\x7F]/u','?',$path):preg_replace('/[^\x20-\x7E]/','?',$path);
+}
+/** Names the first nested subvolume the native listing could not read, and why, in words for the page. */
+function btrdInventoryMissText(string $mountpoint,mixed $missed): string {
+ $plain='Nested subvolume discovery was incomplete';
+ if(!is_array($missed)||!is_string($missed['reason']??null)||!is_string($missed['path_token']??null))return$plain;
+ try{$relative=btrdPathTokenDecode($missed['path_token']);}catch(Throwable){return$plain;}
+ $path='"'.btrdInventoryMissPath(rtrim($mountpoint,'/').($relative===''?'':'/'.$relative)).'"';
+ $id=is_string($missed['subvol_id']??null)&&ctype_digit($missed['subvol_id'])?' ID '.$missed['subvol_id']:'';
+ $errno=is_int($missed['errno']??null)?$missed['errno']:0;
+ $why=match($errno){18=>'another filesystem is mounted on its path',40=>'its path goes through a symbolic link',2,116=>'it was removed or renamed while the list was read; refresh again',1,13=>'access was denied',5=>'the disk returned a read error',default=>$errno>0?'system error '.$errno:'the kernel gave no reason'};
+ $text=match($missed['reason']){
+  'OPEN'=>'Subvolume '.$path.' could not be read: '.$why.'.',
+  'CHANGED'=>'Subvolume '.$path.' changed while the list was read. Refresh again.',
+  'LOOKUP'=>'A subvolume'.$id.' under '.$path.' could not be found: '.$why.'.',
+  'NAME','PATH_TOO_LONG'=>'A subvolume'.$id.' under '.$path.' has a name or path that is too long to read.',
+  'LIMIT'=>'Too many subvolumes to list: more than 20000, or nested deeper than 64 levels. Reading stopped at '.$path.'.',
+  'ROOTREF'=>'The subvolumes under '.$path.' could not be listed: '.$why.'.',
+  default=>$plain.' at '.$path.'.',
+ };
+ $more=is_int($missed['count']??null)?$missed['count']-1:0;
+ return$text.($more>0?' '.$more.' more could not be read.':'');
+}
+/** Subvolumes the native listing left out because they lie behind a nested mount point: where, and how many. */
+function btrdInventorySkipped(string $mountpoint,mixed $skipped): array {
+ if(!is_array($skipped)||!is_int($skipped['count']??null)||$skipped['count']<1||!is_array($skipped['places']??null))return[];
+ $places=[];$named=0;
+ foreach(array_slice($skipped['places'],0,8)as$place){
+  if(!is_array($place)||!is_int($place['count']??null)||$place['count']<1||!is_string($place['path_token']??null))continue;
+  try{$relative=btrdPathTokenDecode($place['path_token']);}catch(Throwable){continue;}
+  $places[]=['path'=>btrdInventoryMissPath(rtrim($mountpoint,'/').'/'.$relative),'count'=>$place['count']];$named+=$place['count'];
+ }
+ if($skipped['count']>$named)$places[]=['path'=>null,'count'=>$skipped['count']-$named];
+ return$places;
+}
 /** $only limits the live read to the mounts it accepts. */
 function btrdInventory(array $ctx,?Closure $only=null): array {
  $result=['schema'=>1,'timestamp'=>($ctx['clock'])(),'complete'=>true,'mutable'=>true,'filesystems'=>[],'issues'=>[]];
@@ -40,7 +78,8 @@ function btrdInventory(array $ctx,?Closure $only=null): array {
    $raw=$object['otime']??null;$otime=null;if(is_array($raw)&&is_int($raw['sec']??null)&&$raw['sec']>=0&&is_int($raw['nsec']??null)&&$raw['nsec']>=0&&$raw['nsec']<1000000000)$otime=['sec'=>$raw['sec'],'nsec'=>$raw['nsec']];
    $rows[]=array_replace($object,['ref'=>$ref,'name'=>$object['name']??btrdPathTokenDecode($token),'otime'=>$otime]);}
   $complete=($data['complete']??false)===true;$filesystem=['fsid'=>$fsid,'mountpoint'=>$mount['path'],'aliases'=>[$mount['path']],'device'=>$mount['device'],'mount_flags'=>$mount['mount_flags'],'root'=>$root,'root_ref'=>$rootRef,'subvolumes'=>$rows,'complete'=>$complete,'ro'=>(bool)($identity['ro']??true)]+($defaultSubvolume===null?[]:['default_subvol_id'=>$defaultSubvolume]);
-  if(!$complete){$result['complete']=false;$result['mutable']=false;$result['issues'][]=['mountpoint'=>$mount['path'],'code'=>'INVENTORY_INCOMPLETE','message'=>'Nested subvolume discovery was incomplete'];$filesystem['complete']=false;}
+  $skipped=btrdInventorySkipped($mount['path'],$data['skipped']??null);if($skipped)$filesystem['skipped']=$skipped;
+  if(!$complete){$result['complete']=false;$result['mutable']=false;$result['issues'][]=['mountpoint'=>$mount['path'],'code'=>'INVENTORY_INCOMPLETE','message'=>btrdInventoryMissText($mount['path'],$data['missed']??null)];$filesystem['complete']=false;}
   $seen[$fsid]=['device'=>$mount['device'],'index'=>count($result['filesystems'])];$result['filesystems'][]=$filesystem;
  }catch(Throwable$e){$result['complete']=false;$result['mutable']=false;$result['issues'][]=['mountpoint'=>$mount['path'],'code'=>$e->errorCode??'NATIVE_DISCOVERY_FAILED','message'=>$e->getMessage()];}}
  return btrdInventoryOwnership($ctx,$result);

@@ -710,34 +710,93 @@ static void single_name(int payload,const char*key,char*out,size_t cap){
 #include "btrd-properties.c"
 /* Enumerate root references, not user directory contents. Any inaccessible,
  * changed or oversized branch makes the returned inventory view-only. */
+/* The first branch listing() could not read, and how many there were: the page names it. */
+static struct{unsigned count;const char*reason;int error;uint64_t treeid;char path[PATH_MAX];}listing_miss;
+static void listing_missed(const char*reason,int error,uint64_t treeid,const char*path){
+  if(listing_miss.count++)return;
+  listing_miss.reason=reason;
+  listing_miss.error=error;
+  listing_miss.treeid=treeid;
+  if(snprintf(listing_miss.path,sizeof listing_miss.path,"%s",path)>=(int)sizeof listing_miss.path)listing_miss.path[0]=0;
+}
+/* "path" is the subvolume itself for OPEN and CHANGED, and the folder that was being read for the rest. */
+static void listing_miss_json(void){
+  if(!listing_miss.count){printf("null");return;}
+  printf("{\"count\":%u,\"reason\":\"%s\",\"errno\":%d,\"subvol_id\":",listing_miss.count,listing_miss.reason,listing_miss.error);
+  if(listing_miss.treeid)printf("\"%llu\"",(unsigned long long)listing_miss.treeid);
+  else printf("null");
+  printf(",\"path_token\":");
+  encode((const unsigned char*)listing_miss.path,strlen(listing_miss.path),false);
+  putchar('}');
+}
+/* A subvolume behind a nested mount point (Docker mounts its own btrfs folder) belongs to whoever
+ * mounted it: no operation crosses that boundary, so it is counted by its mount point, not listed. */
+static struct{unsigned count;char path[PATH_MAX];}listing_skips[8];
+static unsigned listing_skip_places,listing_skip_total;
+static bool listing_skip(int fd,const char*prefix,const char*relative){
+  char part[PATH_MAX],place[PATH_MAX];
+  size_t length=strlen(relative);
+  if(!length||length>=sizeof part)return false;
+  for(size_t i=1;i<=length;i++){
+    if(relative[i]&&relative[i]!='/')continue;
+    memcpy(part,relative,i);
+    part[i]=0;
+    struct open_how how={.flags=O_RDONLY|O_DIRECTORY|O_CLOEXEC,.resolve=RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS|RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV};
+    int probe=(int)syscall(SYS_openat2,fd,part,&how,sizeof how);
+    if(probe>=0){close(probe);continue;}
+    if(errno!=EXDEV)return false;
+    if(snprintf(place,sizeof place,"%s%s%s",prefix,*prefix?"/":"",part)>=(int)sizeof place)return false;
+    listing_skip_total++;
+    for(unsigned k=0;k<listing_skip_places;k++)if(!strcmp(listing_skips[k].path,place)){listing_skips[k].count++;return true;}
+    if(listing_skip_places<sizeof listing_skips/sizeof*listing_skips){
+      memcpy(listing_skips[listing_skip_places].path,place,strlen(place)+1);
+      listing_skips[listing_skip_places++].count=1;
+    }
+    return true;
+  }
+  return false;
+}
+static void listing_skip_json(void){
+  printf("{\"count\":%u,\"places\":[",listing_skip_total);
+  for(unsigned k=0;k<listing_skip_places;k++){
+    printf("%s{\"count\":%u,\"path_token\":",k?",":"",listing_skips[k].count);
+    encode((const unsigned char*)listing_skips[k].path,strlen(listing_skips[k].path),false);
+    putchar('}');
+  }
+  printf("]}");
+}
 static bool listing(int fd,const char*prefix,uint64_t rootid,uint64_t mount_id,int depth,int*count,bool*first){
-  if(depth>64||*count>=20000)return false;
+  if(depth>64||*count>=20000){listing_missed("LIMIT",0,0,prefix);return false;}
   bool complete=true;
   struct btrfs_ioctl_get_subvol_rootref_args refs={0};
   for(;;){
     uint64_t minimum=refs.min_treeid;
     int result=ioctl(fd,BTRFS_IOC_GET_SUBVOL_ROOTREF,&refs);
-    if(result<0&&errno!=EOVERFLOW)return false;
+    if(result<0&&errno!=EOVERFLOW){listing_missed("ROOTREF",errno,0,prefix);return false;}
     if(!refs.num_items)return complete;
-    if(refs.min_treeid<=minimum)return false;
+    if(refs.min_treeid<=minimum){listing_missed("ROOTREF",0,0,prefix);return false;}
     for(unsigned i=0;i<refs.num_items;i++){
-      if(*count>=20000)return false;
+      if(*count>=20000){listing_missed("LIMIT",0,0,prefix);return false;}
       uint64_t treeid=refs.rootref[i].treeid,dirid=refs.rootref[i].dirid;
       struct btrfs_ioctl_ino_lookup_user_args lookup={.dirid=dirid,.treeid=treeid};
-      if(ioctl(fd,BTRFS_IOC_INO_LOOKUP_USER,&lookup)<0){complete=false;continue;}
-      if(!memchr(lookup.name,0,sizeof lookup.name)||!memchr(lookup.path,0,sizeof lookup.path)||!lookup.name[0]||strchr(lookup.name,'/')){complete=false;continue;}
+      if(ioctl(fd,BTRFS_IOC_INO_LOOKUP_USER,&lookup)<0){listing_missed("LOOKUP",errno,treeid,prefix);complete=false;continue;}
+      if(!memchr(lookup.name,0,sizeof lookup.name)||!memchr(lookup.path,0,sizeof lookup.path)||!lookup.name[0]||strchr(lookup.name,'/')){listing_missed("NAME",0,treeid,prefix);complete=false;continue;}
       char relative[PATH_MAX],path[PATH_MAX];
       if(snprintf(relative,sizeof relative,"%s%s",lookup.path,lookup.name)>=(int)sizeof relative||
-         snprintf(path,sizeof path,"%s%s%s",prefix,*prefix?"/":"",relative)>=(int)sizeof path){complete=false;continue;}
+         snprintf(path,sizeof path,"%s%s%s",prefix,*prefix?"/":"",relative)>=(int)sizeof path){listing_missed("PATH_TOO_LONG",0,treeid,prefix);complete=false;continue;}
       struct open_how how={.flags=O_RDONLY|O_DIRECTORY|O_CLOEXEC,.resolve=RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS|RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV};
       int child=(int)syscall(SYS_openat2,fd,relative,&how,sizeof how);
-      if(child<0){complete=false;continue;}
+      if(child<0){
+        int reason=errno;
+        if(reason==EXDEV&&listing_skip(fd,prefix,relative))continue;
+        listing_missed("OPEN",reason,treeid,path);complete=false;continue;
+      }
       struct btrfs_ioctl_get_subvol_info_args sv={0};
       struct stat st;
       /* Match the enumerated reference, not whatever now occupies its path. */
       if(ioctl(child,BTRFS_IOC_GET_SUBVOL_INFO,&sv)<0||fstat(child,&st)<0||st.st_ino!=256||
          sv.treeid!=treeid||sv.parent_id!=rootid||sv.dirid!=dirid||strcmp(sv.name,lookup.name)){
-        close(child);complete=false;continue;
+        close(child);listing_missed("CHANGED",0,treeid,path);complete=false;continue;
       }
       (*count)++;
       if(!*first)putchar(',');
@@ -1007,7 +1066,11 @@ static void primitive(int payload){
     int count=0;
     bool first=true;
     bool complete=listing(r->fd,"",r->id,r->mount_id,0,&count,&first);
-    printf("],\"complete\":%s,\"default_subvol_id\":",complete?"true":"false");
+    printf("],\"complete\":%s,\"missed\":",complete?"true":"false");
+    listing_miss_json();
+    printf(",\"skipped\":");
+    listing_skip_json();
+    printf(",\"default_subvol_id\":");
     default_subvolume_json(r);
     putchar('}');
   }
@@ -1688,7 +1751,8 @@ static void ssh_json(int argc,char**argv){
     int count=0;
     bool first=true;
     bool complete=listing(r->fd,"",r->id,r->mount_id,0,&count,&first);
-    printf("],\"complete\":%s,",complete?"true":"false");
+    /* This answer has no place for skipped subvolumes: a mount inside a receiver keeps its list incomplete. */
+    printf("],\"complete\":%s,",complete&&!listing_skip_total?"true":"false");
     /* S13: the sender asks which send stream this receiver can read. */
     btrd_platform_json();
     printf("}}\n");
