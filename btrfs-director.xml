@@ -7,7 +7,7 @@
   <MinVer>7.3.3</MinVer>
   <Category>Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.28.4/src/images/btrfs.director.png</Icon>
-  <Support>SUPPORT_THREAD_URL</Support>
+  <Support>https://github.com/d1-m4ss/btrfs-director/issues</Support>
   <Project>https://github.com/d1-m4ss/btrfs-director</Project>
   <ReadMe>https://github.com/d1-m4ss/btrfs-director/blob/main/README.md</ReadMe>
   <License>https://github.com/d1-m4ss/btrfs-director/blob/main/LICENSE</License>
