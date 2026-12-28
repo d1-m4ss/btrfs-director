@@ -38,8 +38,8 @@ Unraid notifications and the counting of subvolume sizes are on by default; both
 | Subvolumes | Tree with sizes; create, snapshot, clone, rename, delete, protect, roll back; properties, POSIX ACL, quotas, compression, defragmentation; usage by shares, containers and VMs |
 | Folders | Move, rename, delete, convert a folder to a subvolume |
 | Snapshot File Manager | Browse a read-only snapshot, download ZIP, review and restore files |
-| Snapshot Policies | Schedules, retention with a preview, pre and post hooks |
-| Replication | Local and SSH destinations, schedules, verified results |
+| Snapshot Policies | Scheduled snapshots and retention by btrbk, with a preview; pre and post hooks |
+| Replication | btrbk send/receive to local and SSH destinations, schedules, verified results |
 | Filesystem & scrub | Scrub and balance, their schedules and progress, whether a balance is needed |
 | Devices & Health | Profiles, error counters; add, remove, replace, resize disks (only for Btrfs filesystems outside the Unraid array and pools, such as Unassigned Devices) |
 | Jobs | Progress, errors, stage history, recovery review |
