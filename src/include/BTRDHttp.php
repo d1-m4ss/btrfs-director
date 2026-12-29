@@ -224,5 +224,6 @@ function btrdHttpMutation(string $action,array $payload,array $ctx): array {
  if($action==='cancel'){btrdFields($payload,['job_id'],['job_id']);return btrdCancel($ctx,$payload['job_id']);}
  if($action==='preferences_save')return btrdJobPreferencesSave($ctx,$payload);
  if($action==='jobs_delete_finished')return btrdHistoryDeleteFinished($ctx,$payload);
+ if($action==='jobs_delete_one')return btrdHistoryDeleteOne($ctx,$payload);
  btrdFail('ACTION_FORBIDDEN','Unknown administrative operation');
 }

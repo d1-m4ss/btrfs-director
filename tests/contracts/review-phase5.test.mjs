@@ -345,6 +345,45 @@ test("Everything ignores the filters and removes recorded and newest results", a
   assert.deepEqual(out, { plain: 0, all: 2, left: ["queued"] });
 });
 
+test("Delete finished jobs without Everything deletes completed create and convert records that hold nothing", async () => {
+  const out = await scenario(
+    `${someRef}btrdStateCas($ctx,'definitions','p1',0,['schema'=>1,'enabled'=>false,'source'=>$ref]);
+    btrdStateCas($ctx,'jobs','created',0,['retained'=>[['reason'=>'native-create-stage']]]+${finished("create", "completed")});
+    btrdStateCas($ctx,'jobs','converted',0,['retained'=>[['reason'=>'conversion-original','path_token'=>'']]]+${finished("convertdirectory", "completed")});
+    btrdStateCas($ctx,'jobs','newest',0,${finished("policy", "completed")}+['definition_id'=>'p1']);
+    btrdStateCas($ctx,'jobs','failed_stage',0,['retained'=>[['reason'=>'native-create-stage']]]+${finished("create", "failed")});
+    $res=btrdHttpMutation('jobs_delete_finished',['group'=>'all','type'=>'all','everything'=>false],$ctx);
+    return ['deleted'=>$res['deleted'],'left'=>array_column(btrdStateList($ctx,'jobs'),'id')];`,
+    settings,
+  );
+  assert.equal(out.deleted, 2);
+  assert.deepEqual(out.left.sort(), ["failed_stage", "newest"]);
+});
+
+test("jobs_delete_one removes only the chosen finished job, remembers policy last result, and refuses protected jobs", async () => {
+  const out = await scenario(
+    `${someRef}btrdStateCas($ctx,'definitions','p1',0,['schema'=>1,'enabled'=>false,'source'=>$ref]);
+    btrdStateCas($ctx,'jobs','pol',0,${finished("policy", "completed")}+['definition_id'=>'p1','updated'=>500]);
+    btrdStateCas($ctx,'jobs','other',0,${finished("create", "completed")});
+    btrdStateCas($ctx,'jobs','running',0,${finished("snapshot", "running")});
+    btrdStateCas($ctx,'jobs','rec',0,${finished("restore", "recovery_required")});
+    btrdStateCas($ctx,'jobs','held',0,${finished("restore", "completed", { retained: "retained-original" })});
+    btrdStateCas($ctx,'jobs','scrub',0,${finished("scrub-start", "completed")});
+    btrdStateCas($ctx,'scrubs','${fsid}',0,['schema'=>1,'owner_job_id'=>'scrub']);
+    $try=static function($id)use($ctx){try{return btrdHttpMutation('jobs_delete_one',['job_id'=>$id],$ctx);}catch(BTRDException$e){return $e->errorCode;}};
+    $del=$try('pol');
+    return ['del'=>$del,'running'=>$try('running'),'rec'=>$try('rec'),'held'=>$try('held'),'scrub'=>$try('scrub'),'left'=>array_column(btrdStateList($ctx,'jobs'),'id'),'remembered'=>count(btrdLastResults($ctx))];`,
+    settings,
+  );
+  assert.equal(out.del.deleted, 1);
+  assert.equal(out.running, "JOB_ACTIVE");
+  assert.equal(out.rec, "RECOVERY_REQUIRED");
+  assert.equal(out.held, "RECOVERY_REQUIRED");
+  assert.equal(out.scrub, "JOB_PINNED");
+  assert.deepEqual(out.left.sort(), ["held", "other", "rec", "running", "scrub"]);
+  assert.equal(out.remembered, 2);
+});
+
 test("Delete finished jobs over 2000 records proves the state a fixed number of times", async () => {
   const out = await scenario(
     `${someRef}for($i=0;$i<2000;$i++){btrdStateCas($ctx,'jobs','job'.$i,0,${finished("snapshot", "completed")});btrdStateCas($ctx,'dispatches','job'.$i,0,['schema'=>1]);}${counting}$start=microtime(true);$result=btrdHttpMutation('jobs_delete_finished',['everything'=>true],$ctx);return ['ms'=>(microtime(true)-$start)*1000,'probes'=>$probes,'deleted'=>$result['deleted'],'jobs'=>count(btrdStateList($ctx,'jobs')),'dispatches'=>count(btrdStateList($ctx,'dispatches'))];`,

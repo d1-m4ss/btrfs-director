@@ -155,6 +155,8 @@
     FILESYSTEM_UNAVAILABLE: "The filesystem of this subvolume is not mounted.",
     JOB_AUTHORIZATION_REQUIRED: "This job needs a new review.",
     JOB_STATE: "The job is no longer in a state that allows this.",
+    JOB_ACTIVE: "This job is still queued or running.",
+    JOB_PINNED: "This record is needed by scrub or balance control.",
     LOCK_ORDER: "Another operation is using this item. Try again when it finishes.",
     DEFRAG_FAILED: "Some files were not rewritten.",
     DEFRAG_METADATA_UNKNOWN: "Stopped: the room left for metadata could not be read.",
@@ -15180,6 +15182,42 @@ for (const snapshot of visible) {
         ),
       );
     }
+    function deleteJob(job, definitions) {
+      const ui = openActionDialog("Delete job record");
+      const named = [
+        jobTitle(job, definitions),
+        definitions.find((d) => d.id === job.definition_id)?.name,
+        jobOrigin(job),
+      ].filter(Boolean);
+      ui.body.append(
+        el("p", "Delete this job record: " + named.join(" · ") + "."),
+        el(
+          "p",
+          "Only the job record is removed, never data.",
+          "btrd-muted",
+        ),
+      );
+      ui.foot.append(
+        button("Close", () => closeLayer(ui.layer), {
+          class: "btrd-secondary",
+        }),
+        button(
+          "Confirm delete",
+          once(async () => {
+            try {
+              const answer = await perform("jobs_delete_one", { job_id: job.id });
+              closeLayer(ui.layer);
+              jobsNotice = (answer && answer.message) || "";
+              const onPage = jobsData?.result?.jobs?.length || 0;
+              if (jobsPage > 1 && onPage <= 1) jobsPage -= 1;
+              jobsData = null;
+              await render();
+            } catch {}
+          }),
+          { "data-confirm": true, class: "btrd-danger" },
+        ),
+      );
+    }
     async function renderJobs(surface) {
       const actions = el("div", undefined, { class: "btrd-buttons" });
       actions.append(
@@ -15424,7 +15462,13 @@ for (const snapshot of visible) {
       }
       if (jobsNotice)
         surface.append(
-          el("p", jobsNotice, { class: "btrd-notice", role: "status" }),
+          el("p", jobsNotice, {
+            class: "btrd-notice",
+            role: "status",
+            ...(jobsNotice.startsWith("Deleted 0 ")
+              ? { "data-severity": "warning" }
+              : {}),
+          }),
         );
       const days = result?.policy?.days;
       if (days !== undefined)
@@ -15946,6 +15990,18 @@ for (const snapshot of visible) {
                   class: "btrd-secondary",
                 }),
               );
+            }),
+          );
+        if (
+          !["queued", "running", "recovery_required"].includes(job.state) &&
+          !damagedJournal &&
+          !job.holds
+        )
+          buttons.append(
+            button("Delete record", () => deleteJob(job, definitions), {
+              class: "btrd-danger",
+              "data-delete-job": job.id,
+              "data-operations": "delete-" + job.id,
             }),
           );
         if (damagedJournal)

@@ -3,7 +3,7 @@
   "synthetic": true,
   "source": "tests/gui/gallery.fixture.mjs with the demo names of tools/capture-screenshots.mjs; no real inventories or files",
   "source_hashes": {
-    "src/frontend/BTRDWorkspace.js": "9eba0355b210ef5a6b18d6b976a16926cdd7bfde591ac7e6d5557ead1d8191a0",
+    "src/frontend/BTRDWorkspace.js": "06f4c839ba16ebb94e1848fa81f1d0a39a057f72d39f90b0fcba4f0d4d9209a7",
     "src/frontend/BTRDWorkspace.css": "a90d8bc3ff9c6678b8ac5b6aa45e104d073bdb6836f32637a231315147d07c64",
     "src/frontend/tokens.css": "cbc6fc964644a477802004210f71473b8ccd789c30757939afde77f18d611955",
     "src/frontend/components.css": "751e207ec0070eac25094b06da7208a3c9e2ab767b6c46a335ad3e7a9116b0f9"
@@ -39,7 +39,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "256dfef1fdd8d661b7a7e5029568907f8291a250bc91e2885d701601dd7666b5"
+      "sha256": "97f3fd161c37d7794b7d861218e2b43868039ac9c771b2322f2e6d8925e2b758"
     },
     {
       "file": "replication.png",

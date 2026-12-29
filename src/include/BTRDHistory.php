@@ -67,7 +67,7 @@ function btrdHistoryDeleteFinished(array $ctx,array $input): array {
   if(isset($pinned[$id])){$kept['needed by scrub or balance control']=($kept['needed by scrub or balance control']??0)+1;continue;}
   if(!$everything){
    if(btrdDeviceReplaceLeft($job)){$kept['needed to control a replace that may go on (Everything deletes them)']=($kept['needed to control a replace that may go on (Everything deletes them)']??0)+1;continue;}
-   if($job['retained']||btrdNativeJournalRefs($ctx,$job,true)){$kept['with recorded results (Everything deletes them)']=($kept['with recorded results (Everything deletes them)']??0)+1;continue;}
+   if($job['state']!=='completed'&&($job['retained']||btrdNativeJournalRefs($ctx,$job,true))){$kept['with recorded results (Everything deletes them)']=($kept['with recorded results (Everything deletes them)']??0)+1;continue;}
    if(isset($latest[$id])){$kept['newest result of a policy or replication']=($kept['newest result of a policy or replication']??0)+1;continue;}
   }
   $chosen[$id]=$job['revision'];
@@ -75,6 +75,22 @@ function btrdHistoryDeleteFinished(array $ctx,array $input): array {
  btrdLastResultsRemember($ctx,$jobs,$chosen);$removed=btrdHistoryRemove($ctx,$jobs,$chosen);$deleted=$removed;if(count($chosen)>$removed)$kept['changed during deletion']=count($chosen)-$removed;
  ksort($kept);$message='Deleted '.$deleted.' finished job record(s).'.($kept?' Kept '.array_sum($kept).': '.implode(', ',array_map(static fn($reason,$count)=>$count.' '.$reason,array_keys($kept),$kept)).'.':'').($attention?' Kept '.$attention.' that hold recovery data or retained originals; use Review recovery or Release retained.':'');
  return['deleted'=>$deleted,'message'=>$message];
+}
+/** Delete one chosen finished job record; never deletes data, running work, recovery/retained holds, damaged journals or scrub/balance control records. */
+function btrdHistoryDeleteOne(array $ctx,array $input): array {
+ btrdRequireMutationAuth($ctx);btrdFields($input,['job_id'],['job_id']);
+ $id=$input['job_id'];if(!is_string($id)||!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/D',$id))btrdFail('INVALID_INPUT','Invalid job identifier');
+ $job=btrdJobValidate(btrdStateRead($ctx,'jobs',$id));
+ if(in_array($job['state'],['queued','running'],true))btrdFail('JOB_ACTIVE','This job is still queued or running.');
+ $holds=btrdRetainedHolds($ctx,[$id=>$job],$damaged);
+ if($job['state']!=='recovery_required'&&isset($damaged[$id]))btrdFail('JOURNAL_DAMAGED','This job has a damaged journal. Use Review damaged journal first.');
+ if($job['state']==='recovery_required'||isset($holds[$id]))btrdFail('RECOVERY_REQUIRED','This job holds recovery data or retained originals. Use Review recovery or Release retained first.');
+ foreach(['scrubs','balances']as$collection)foreach(btrdStateList($ctx,$collection)as$record)foreach(['owner_job_id','active_job_id']as$key)if(($record[$key]??null)===$id)btrdFail('JOB_PINNED','This record is needed by scrub or balance control.');
+ $jobs=[$id=>$job];$chosen=[$id=>$job['revision']];
+ btrdLastResultsRemember($ctx,$jobs,$chosen);
+ $removed=btrdHistoryRemove($ctx,$jobs,$chosen);
+ if($removed===0)btrdFail('STATE_CONFLICT','The job changed while deleting; try again.');
+ return['deleted'=>1,'job_id'=>$id,'message'=>'Deleted 1 finished job record.'];
 }
 /**
  * As ZFSMLastResults in ZFS Director: the newest result of a definition outlives its job records.

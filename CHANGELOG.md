@@ -1,3 +1,9 @@
+### 2026.12.29.3
+
+- **Jobs:** added a `Delete record` button inside each finished job card (with confirmation) to remove a single chosen job record without touching data, while keeping active, recovery, retained-hold, damaged-journal and scrub/balance control records protected and preserving policy last-result history.
+- **Fix:** `Delete finished jobs` without "Everything" now deletes cleanly completed `Create`, `Convert directory`, `Snapshot` and `Clone` records that hold no retained objects, and highlights the status notice when 0 records are removed.
+- **Community Applications:** updated `<Support>` to the Unraid Forum support thread and refreshed template screenshots.
+
 ### 2026.12.29.2
 
 - **Fix:** new subvolumes inherit the owner, mode and POSIX ACLs (access and default) of their parent folder instead of `root 0700`, so shares and containers can access them right away.

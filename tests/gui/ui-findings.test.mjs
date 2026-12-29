@@ -160,6 +160,35 @@ test("Delete finished jobs asks first and names which and how many; only Confirm
   ]);
 });
 
+test("Delete record removes one chosen finished job after confirmation and is hidden on active or held jobs", async (t) => {
+  const rows = jobsReply(
+    job("done1", "completed"),
+    job("held1", "completed", { holds: 1 }),
+    job("run1", "running"),
+  );
+  const { doc, calls } = await open(t, inventory, (action) =>
+    action === "jobs" ? rows : action === "jobs_delete_one" ? { deleted: 1, job_id: "done1", message: "Deleted 1 finished job record." } : undefined,
+    { jobsPoll: 100000 },
+  );
+  await nav(doc, "Jobs");
+  assert.equal(card(doc, "run1").querySelector('[data-delete-job]'), null, "running job has no Delete record");
+  assert.equal(card(doc, "held1").querySelector('[data-delete-job]'), null, "held job has no Delete record");
+  await click(card(doc, "done1").querySelector('[data-delete-job="done1"]'));
+  assert.equal(sent(calls, "jobs_delete_one").length, 0, "one click sends nothing");
+  assert.equal(dialog(doc).getAttribute("aria-label"), "Delete job record");
+  assert.deepEqual(said(doc), [
+    "Delete this job record: Snapshot · apps · manual run.",
+    "Only the job record is removed, never data.",
+  ]);
+  await click(button(dialog(doc), "Close"));
+  assert.equal(sent(calls, "jobs_delete_one").length, 0);
+  await click(card(doc, "done1").querySelector('[data-delete-job="done1"]'));
+  await click(button(dialog(doc), "Confirm delete"));
+  assert.deepEqual(sent(calls, "jobs_delete_one").map((call) => ({ ...call.payload })), [{ job_id: "done1" }]);
+  assert.equal(dialog(doc), null);
+  assert.match(doc.querySelector(".btrd-section").textContent, /Deleted 1 finished job record\./);
+});
+
 for (const [action, title] of [["create", "Create subvolume"], ["clone", "Clone"], ["rename", "Rename"]])
   test(title + " stays on the form until a name is given", async (t) => {
     const { doc, calls } = await open(t, inventoryWith([subvolume("apps", "s", { ro: action === "clone" })]));
