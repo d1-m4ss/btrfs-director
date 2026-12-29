@@ -85,7 +85,7 @@ test("a damaged journal is set aside through its own review", async () => {
   view.close();
 });
 
-test("a finished job says when old snapshot deletion on the receiver could not be checked", async () => {
+test("a finished job says when old snapshot deletion could not be checked", async () => {
   const job = {
     id: "j2",
     type: "replication",
@@ -104,7 +104,7 @@ test("a finished job says when old snapshot deletion on the receiver could not b
   await nav(view.doc, "Jobs");
   assert.match(
     view.doc.querySelector('.btrd-job[data-job-id="j2"]').textContent,
-    /Old snapshot deletion on the receiver could not be checked\. Nothing was marked as deleted\./,
+    /Some old snapshot deletions of this run could not be checked\. Those snapshots were not marked as deleted\./,
   );
   view.close();
 });

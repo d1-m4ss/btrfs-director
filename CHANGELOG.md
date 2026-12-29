@@ -1,3 +1,12 @@
+### 2026.12.29.2
+
+- **Fix:** new subvolumes inherit the owner, mode and POSIX ACLs (access and default) of their parent folder instead of `root 0700`, so shares and containers can access them right away.
+- **Fix:** `Clone` is offered only on read-only snapshots (writable subvolumes point to `Snapshots → Operations → Clone`), and Review refuses an invalid clone or name before a job is queued.
+- **Fix:** taking a snapshot or clone onto a taken name ends as failed with the conflicting path instead of leaving a job in "needs inspection"; snapshots behind nested mount points are never recorded as deleted on an interrupted cleanup.
+- **Jobs:** `Cancel owned job` and `Delete finished jobs` now ask for confirmation first; elapsed and running durations use readable units (`1 h 6 min`, `1 d 3 h`) instead of raw seconds; the `Open in Jobs` button is hidden on the Jobs page.
+- **Forms & status:** empty subvolume, policy and replication names are refused immediately with focus on the name field and the alert visible above the buttons; creating a policy or replication job shows a confirmation banner while preserving any standing list warning; long policy names truncate between words and wrap on narrow screens.
+- **Navigation & copy:** `Devices & Health` stays highlighted on `Filesystem & scrub`; singular counts (`1 visible object`, `1 match`).
+
 ### 2026.12.29.1
 
 - **Enable is no longer refused because of other snapshot tools.** A policy or replication job used to be saved but left off while the Snapshots plugin, a User Script or btrbk mentioned snapshots. Now it is enabled at once, and the page names the other tools in one note. Automatic deletion removes only snapshots BTRFS Director created itself.

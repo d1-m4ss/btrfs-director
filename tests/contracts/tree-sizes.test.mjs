@@ -248,8 +248,9 @@ test('the cron pass starts the count as its own process and ends without it',asy
  assert.deepEqual(out,{started:[['btrd-protection.php',['--sizes']]],counted:[]});
 });
 
+// The limit below is 1.5 s: a sleep of exactly 1.5 s had no margin and failed once on GitHub, so the wait is 1.7 s by the clock.
 test('a stop of the plugin waits for a running count, and counts that wait as its own time',async()=>{
- const out=await replaced(`$yields=0;$every=false;$ctx['size_yield']=static function(bool $all=false)use(&$yields,&$every){$yields++;$every=$all;usleep(1500000);};$GLOBALS['ctx']=$ctx;$GLOBALS['waited']=null;
+ const out=await replaced(`$yields=0;$every=false;$ctx['size_yield']=static function(bool $all=false)use(&$yields,&$every){$yields++;$every=$all;for($until=hrtime(true)+17e8;hrtime(true)<$until;)usleep(50000);};$GLOBALS['ctx']=$ctx;$GLOBALS['waited']=null;
   file_put_contents('/s.json',json_encode(['schema'=>1,'helper_sha256'=>str_repeat('a',64),'capabilities'=>new stdClass]));chmod('/s.json',0600);mkdir('/var/lib/btrfs.director',0700,true);file_put_contents('/var/lib/btrfs.director/.owner',"btrfs.director:runtime:1\n");chmod('/var/lib/btrfs.director/.owner',0600);
   try{btrdRuntimeStop('/s.json');}catch(BTRDException $e){}return [$yields,$GLOBALS['waited']>=1.5,$every];`);
  assert.deepEqual(out,[1,true,true],'the stop waits for a count by hand too');

@@ -5,7 +5,7 @@ import pathlib
 import struct
 
 PLUGIN = 'btrfs.director'
-VERSION = '2026.12.29.1'
+VERSION = '2026.12.29.2'
 EPOCH = 1792627200
 
 def digest(data):

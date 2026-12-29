@@ -51,7 +51,7 @@ test("a finished run shows its end and a duration that later saves do not change
   // 1766000070 is 04:34:30 on 18-12-2025 in Tokyo.
   assert.match(times(doc, "done"), /Started: 18-12-2025, 04:33:30/);
   assert.match(times(doc, "done"), /Finished: 18-12-2025, 04:34:30/);
-  assert.match(times(doc, "done"), /Elapsed: 60 s/);
+  assert.match(times(doc, "done"), /Elapsed: 1 min( ·|$)/);
   close();
 });
 

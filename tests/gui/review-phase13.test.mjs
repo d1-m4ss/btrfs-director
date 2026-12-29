@@ -204,7 +204,7 @@ test("a damaged retention journal marks the job and its definition", async (t) =
   const record = { ...interrupted, state: "failed", holds: 0, stages: [{ name: "retention-unverified", time: 1766000200, evidence: { code: "JOURNAL_DAMAGED" } }] };
   const text = (await jobsView(t, record)).body.textContent;
   assert.match(text, /The record of old snapshot deletion for this run is damaged/);
-  assert.doesNotMatch(text, /on the receiver could not be checked/);
+  assert.doesNotMatch(text, /deletions of this run could not be checked/);
   const view = setup(inventory, (action) => (action === "definitions" ? [{ ...policy, retention_journal_damaged: "j1" }] : undefined));
   t.after(() => view.close());
   await view.app.refresh();

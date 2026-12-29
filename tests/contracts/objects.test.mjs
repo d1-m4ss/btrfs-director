@@ -44,6 +44,10 @@ test('snapshot names are generated uniquely from the subvolume and UTC time; rea
  assert.match(review.token,/^[a-f0-9]{48}\.[a-f0-9]{64}$/);
  await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'snapshot',ref:ref(snapshot)}],fixture([source,snapshot])),{code:'READONLY_SOURCE'});
  await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'create',ref:ref(snapshot),name:'new'}],fixture([source,snapshot])),{code:'READONLY_SOURCE'});
+ // Review refuses what the job would refuse: a clone of a writable subvolume and a name that cannot be used.
+ const said=payload=>call('btrdHttpMutation',['review',payload,{$ctx:true}],fixture([source])).then(()=>'accepted',error=>error.code+' '+error.message);
+ assert.equal(await said({action:'clone',ref:ref(source),name:'copy'}),'SNAPSHOT_READONLY_REQUIRED Clone works on a snapshot: take one, then use Snapshots, Operations, Clone.');
+ for(const name of ['','a/b','..','.btrfs-director','x'.repeat(256)])assert.equal((await said({action:'create',ref:ref(source),name})).split(' ')[0],'INVALID_NAME',name.slice(0,20));
  const fsRef={kind:'filesystem',fsid,subvol_id:'5',mount_identity:mount};
  const roRoot=fixture([]);roRoot.process_results=[reply('identity',{identity:{...root,ro:true}}),reply('list',{complete:true,subvolumes:[]})];
  await assert.rejects(call('btrdApiIntent',[{$ctx:true},{action:'create',ref:fsRef,name:'new'}],roRoot),{code:'READONLY_SOURCE'});

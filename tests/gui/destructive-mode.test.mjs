@@ -168,6 +168,7 @@ test("off: processes cannot be stopped from a blocked rename, and Open Settings 
   await pick(view, "b", "actions");
   await click(action(view, "rename"));
   const dialog = () => view.doc.querySelector(".btrd-action-dialog");
+  dialog().querySelector('[name="name"]').value = "apps2";
   await click(button(dialog(), "Review"));
   assert.equal(dialog().querySelector("[data-stop-processes]").disabled, true);
   await click(button(dialog(), "Open Settings"));

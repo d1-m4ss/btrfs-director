@@ -46,3 +46,34 @@ test("a clone is created writable in the receives namespace, outside the snapsho
   assert.equal(native.length, 1);
   assert.match(native[0], /\\"writable\\":true/);
 });
+
+// The helper looks at the name before it makes anything, so there is nothing to recover, whatever was to be made.
+for (const [action, ro, folder] of [["clone", true, "receives"], ["snapshot", false, "snapshots"]])
+  test(`a ${action} onto a taken name ends as failed, with nothing made and the place of the name`, async () => {
+    const object = { ...snapshot, ro };
+    const seen = [listing[0], reply("list", { identity: rootIdentity, complete: true, subvolumes: [object] })];
+    const out = await scenario(
+      `$inventory=btrdInventory($ctx);$ref=$inventory['filesystems'][0]['subvolumes'][0]['ref'];
+      $job=['schema'=>1,'type'=>'${action}','state'=>'running','definition_id'=>null,'definition_revision'=>null,'scope'=>['objects'=>[$ref],'targets'=>[],'exclusions'=>[]],'payload'=>['name'=>'apps-copy'],'request_id'=>'r','request_hash'=>'h','authorization'=>['kind'=>'review','action'=>'${action}','binding'=>'b'],'progress'=>0,'stages'=>[],'retained'=>[],'owner'=>'review:test','created'=>1,'updated'=>1];
+      $saved=btrdStateCas($ctx,'jobs','j1',0,$job);$ctx['active_job']='j1';
+      return btrdSubvolumeApply($ctx,'${action}',$saved,$job['payload']);`,
+      {
+        settings: { native_helper: "/helper", helper_sha256: helper },
+        files: { "/helper": "verified", "/proc/self/mountinfo": "31 1 0:31 / /mnt/pool rw - btrfs /dev/vdb rw\n" },
+        process_results: [
+          ...seen,
+          ...seen,
+          directory("targets/manual", `.btrfs-director/${folder}/manual`, "400"),
+          directory("snapshots/staging", ".btrfs-director/snapshots/staging", "401"),
+          reply("identity", { identity: { fsid, uuid: rootIdentity.uuid, subvol_id: "5", mount_id: "31", ino: "900", path_token: token("/state") } }),
+          { schema: 1, operation: "subvolume-snapshot", ok: false, error: { code: "NAME_TAKEN", message: "Nothing was created: a file or folder with this name is already there." } },
+        ],
+      },
+    );
+    assert.deepEqual(out, {
+      ok: false,
+      code: "NAME_OCCUPIED",
+      effect: false,
+      message: `Nothing was created: /mnt/pool/.btrfs-director/${folder}/manual/apps-copy already exists. Choose another name.`,
+    });
+  });

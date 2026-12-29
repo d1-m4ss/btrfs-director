@@ -91,6 +91,9 @@ a licensed Unraid array have not been verified. See [TESTING.md](TESTING.md).
   managed. Docker with its data in a folder on Btrfs keeps the layers of images and
   containers this way (`system/docker/btrfs`); the Subvolumes page says how many were
   left out and where.
+- A snapshot of an interrupted cleanup that now lies behind such a mount point is not
+  recorded as deleted. If its folder was also renamed meanwhile, it still is: only the
+  recorded path is compared. The snapshot itself is never touched.
 
 ## Schedules of scrub and balance
 
@@ -120,6 +123,9 @@ a licensed Unraid array have not been verified. See [TESTING.md](TESTING.md).
   touched it since, and sends the snapshot again. On an SSH receiver it cannot
   delete it: the next run sends nothing and names that copy
   (`RECEIVER_PARENT_UNVERIFIED`) until you move it to another folder there.
+- Old copies on an SSH receiver are deleted only if the folder that holds them belongs
+  to root and nobody else can write to it. A subvolume made with **Create** is as open
+  as the folder it is made in: for a receiver run `chown root:root` and `chmod 700` on it.
 - The copy has to be moved by hand on this server too, if it could not be recorded:
   the array stop had no time left, the transfer did not end after **Cancel**, or a
   stop request found the record being made.

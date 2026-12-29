@@ -61,6 +61,12 @@ function btrdInventorySkipped(string $mountpoint,mixed $skipped): array {
  if($skipped['count']>$named)$places[]=['path'=>null,'count'=>$skipped['count']-$named];
  return$places;
 }
+/** True when the listing left this reference out, or may have: it lies behind a nested mount point, so its absence proves nothing. */
+function btrdInventoryBehindMount(array $filesystem,array $ref): bool {
+ $places=array_column($filesystem['skipped']??[],'path');if(!$places)return false;if(in_array(null,$places,true))return true;
+ for($path=btrdPathTokenDecode($ref['path_token']??'');$path!==''&&$path!=='.';$path=dirname($path))if(in_array(btrdInventoryMissPath(rtrim($filesystem['mountpoint'],'/').'/'.$path),$places,true))return true;
+ return false;
+}
 /** $only limits the live read to the mounts it accepts. */
 function btrdInventory(array $ctx,?Closure $only=null): array {
  $result=['schema'=>1,'timestamp'=>($ctx['clock'])(),'complete'=>true,'mutable'=>true,'filesystems'=>[],'issues'=>[]];

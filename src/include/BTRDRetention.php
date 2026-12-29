@@ -188,15 +188,15 @@ function btrdRetentionSignature(array $ctx,string $jobId): string {
 /** Read every touched filesystem back once, record what is gone, then refuse if anything remains. */
 function btrdRetentionReadback(array $ctx,string $jobId,array $local,array $remote): array {
  $gone=[];$present=0;
- if($local){$inventory=btrdInventoryOf($ctx,$local);if(!$inventory['complete'])btrdFail('READBACK_UNVERIFIED','Deletion inventory is incomplete');[$gone,$remaining,$unknown]=btrdRetentionLocalGone($inventory,$local);$present=count($remaining)+count($unknown);}
+ if($local){$inventory=btrdInventoryOf($ctx,$local);if(!$inventory['complete'])btrdFail('READBACK_UNVERIFIED','Deletion inventory is incomplete');[$gone,$remaining,$unknown]=btrdRetentionLocalGone($inventory,$local,true);$present=count($remaining)+count($unknown);}
  foreach($remote as$receiver){if(!$receiver['deleted'])continue;[$absent,$remaining]=btrdRetentionRemoteGone($ctx,$receiver,$receiver['deleted']);$gone=array_merge($gone,$absent);$present+=count($remaining);}
  if($gone){btrdJobCheckpoint($ctx,$jobId,'retention-deleted',['verified'=>true,'objects'=>[],'deleted'=>$gone]);btrdRetentionMarkDeleted($ctx,$jobId,$gone);}
  if($present)btrdFail('READBACK_UNVERIFIED','Deleted UUID remains present');return$gone;
 }
-/** Split local refs into gone, still present and unknown; an unmounted filesystem proves nothing. */
-function btrdRetentionLocalGone(array $inventory,array $refs): array {
- $mounted=[];$rows=[];foreach($inventory['filesystems']as$fs){$mounted[$fs['fsid']]=true;foreach($fs['subvolumes']as$row)$rows[btrdObjectKey($row['ref'])]=true;}
- $gone=[];$present=[];$unknown=[];foreach($refs as$ref){if(!isset($mounted[$ref['fsid']]))$unknown[]=$ref;elseif(isset($rows[btrdObjectKey($ref)]))$present[]=$ref;else$gone[]=$ref;}return[$gone,$present,$unknown];
+/** Split local refs into gone, still present and unknown; an unmounted filesystem proves nothing, nor does a nested mount point over the place unless the refs were $listed right before. */
+function btrdRetentionLocalGone(array $inventory,array $refs,bool $listed=false): array {
+ $mounted=[];$rows=[];foreach($inventory['filesystems']as$fs){$mounted[$fs['fsid']]=$fs;foreach($fs['subvolumes']as$row)$rows[btrdObjectKey($row['ref'])]=true;}
+ $gone=[];$present=[];$unknown=[];foreach($refs as$ref){if(!isset($mounted[$ref['fsid']]))$unknown[]=$ref;elseif(isset($rows[btrdObjectKey($ref)]))$present[]=$ref;elseif(!$listed&&btrdInventoryBehindMount($mounted[$ref['fsid']],$ref))$unknown[]=$ref;else$gone[]=$ref;}return[$gone,$present,$unknown];
 }
 /** One listing of the pinned receiver: which of these refs it no longer has. */
 function btrdRetentionRemoteGone(array $ctx,array $receiver,array $refs): array {

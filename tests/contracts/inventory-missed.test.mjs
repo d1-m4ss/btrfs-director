@@ -65,3 +65,18 @@ test('nothing skipped leaves the filesystem as it was',async()=>{
  for(const skipped of [undefined,null,{count:0,places:[]},{count:-1,places:[]},{count:'3',places:[]},{count:2}])
   assert.equal('skipped' in (await inventory({skipped})).filesystems[0],false,JSON.stringify(skipped));
 });
+
+test('what lies behind a nested mount point was not listed, so it is unknown and never recorded as gone',async()=>{
+ const rows=[['home','256'],['system/docker/btrfs/snaps/a','301'],['system/docker/btrfsx','302'],['deleted','303']].map(([path,id])=>({fsid,uuid:'dddddddd-dddd-dddd-dddd-0000000000'+id.slice(1),subvol_id:id,path_token:token(path),mount_identity:{mount_id:'31'}}));
+ const at=async (places,listed=false)=>{
+  const disk={fsid,mountpoint:'/mnt/pool',subvolumes:[{ref:rows[0]}],...(places?{skipped:places}:{})};
+  const [gone,present,unknown]=await call('btrdRetentionLocalGone',[{filesystems:[disk]},rows,listed]);
+  return [gone,present,unknown].map(list=>list.map(ref=>Buffer.from(ref.path_token,'base64url').toString()));
+ };
+ assert.deepEqual(await at(null),[['system/docker/btrfs/snaps/a','system/docker/btrfsx','deleted'],['home'],[]]);
+ assert.deepEqual(await at([{path:'/mnt/pool/system/docker/btrfs',count:3}]),[['system/docker/btrfsx','deleted'],['home'],['system/docker/btrfs/snaps/a']]);
+ // More places than the helper names: any of the missing ones may be there.
+ assert.deepEqual(await at([{path:'/mnt/pool/other',count:1},{path:null,count:2}]),[[],['home'],['system/docker/btrfs/snaps/a','system/docker/btrfsx','deleted']]);
+ // The readback of a deletion: these were listed right before it, so what is missing is gone.
+ assert.deepEqual(await at([{path:'/mnt/pool/other',count:1},{path:null,count:2}],true),[['system/docker/btrfs/snaps/a','system/docker/btrfsx','deleted'],['home'],[]]);
+});

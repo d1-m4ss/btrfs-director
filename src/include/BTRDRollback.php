@@ -117,7 +117,7 @@ function btrdRollbackNestedUuids(array $stages): array {$swap=$stages['rollback-
 /** Nested subvolumes that are no longer at their place were renamed or deleted by the user: the job says where they are. */
 function btrdRollbackNested(array $ctx,string $jobId,array $record,array $moves): void {
  if(!$moves)return;$rows=btrdRollbackRows($ctx,$record['source']);if(!$rows['complete'])return;$live=btrdPathTokenDecode($record['source']['path_token']).'/';$changed=[];
- foreach($moves as$move){$name=btrdPathTokenDecode($move['path']);if(($rows['path'][$live.$name]['ref']['uuid']??null)===$move['uuid'])continue;$found=$rows['uuid'][$move['uuid']]??null;$changed[]=['name'=>$name,'path'=>$found===null?null:$rows['mount'].btrdPathTokenDecode($found['ref']['path_token'])];}
+ foreach($moves as$move){$name=btrdPathTokenDecode($move['path']);if(($rows['path'][$live.$name]['ref']['uuid']??null)===$move['uuid'])continue;$found=$rows['uuid'][$move['uuid']]??null;if($found===null&&btrdInventoryBehindMount($rows['filesystem'],['path_token'=>btrdPathTokenEncode($live.$name)]))continue;$changed[]=['name'=>$name,'path'=>$found===null?null:$rows['mount'].btrdPathTokenDecode($found['ref']['path_token'])];}
  if($changed)btrdJobCheckpointOnce($ctx,$jobId,'rollback-nested-changed',['nested'=>$changed]);
 }
 /**

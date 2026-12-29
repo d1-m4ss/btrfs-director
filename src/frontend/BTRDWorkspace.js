@@ -1784,6 +1784,8 @@
         return capability.reason || "Not available on this server";
       if (object && !isFilesystem(object) && object.ro === true && action === "snapshot")
         return "Read-only snapshots cannot be snapshotted. Select the original subvolume instead.";
+      if (object && !isFilesystem(object) && object.ro !== true && action === "clone")
+        return "Clone works on a snapshot: take one, then use Snapshots, Operations, Clone.";
       if (object && object.ro === true && action === "create")
         return isFilesystem(object)
           ? "The filesystem is read only."
@@ -2168,7 +2170,7 @@
         name.charAt(0).toUpperCase() +
         name.slice(1) +
         (Number.isInteger(next.minutes)
-          ? " · " + (next.minutes < 1 ? "under 1 min" : next.minutes + " min")
+          ? " · " + (next.minutes < 1 ? "under 1 min" : durationWords(next.minutes * 60, true))
           : "");
       // Drawn again only when the words change: the button keeps the focus.
       const shown = next.job + " " + text + " " + next.blocks;
@@ -2185,7 +2187,7 @@
         button("Open in Jobs", () => {
           jobsExpanded.add(next.job);
           navTarget("Jobs");
-        }, { class: "btrd-secondary" }),
+        }, { class: "btrd-secondary", hidden: view === "Jobs" }),
       );
     }
     async function loadJobsSummary() {
@@ -2504,10 +2506,12 @@
         "aria-label": "Plugin sections",
       });
       for (const [key, label, iconName] of NAV) {
+        // "Filesystem & scrub" has no menu item of its own.
+        const current = view === key || (view === "Maintenance" && key === "Devices");
         const item = button("", () => navTarget(key), {
           "data-section": key,
-          "aria-current": view === key ? "page" : null,
-          "aria-pressed": String(view === key),
+          "aria-current": current ? "page" : null,
+          "aria-pressed": String(current),
         });
         item.append(
           svgIcon(iconName),
@@ -2586,6 +2590,8 @@
         hidden: true,
       });
       body.append(operationBar);
+      const openJobs = operationBar.querySelector("button");
+      if (openJobs) openJobs.hidden = view === "Jobs";
       if (keptError && keptError.view !== view) keptError = null;
       if (keptError) body.append(keptError.box);
       if (nothingChecked() && !["Jobs", "Settings"].includes(view))
@@ -4635,9 +4641,10 @@
       const visible = rows.slice((page - 1) * pageSize, page * pageSize);
       const countLine = el(
         "p",
-        (filtering ? matches.length + " matches · " : "") +
+        (filtering ? matches.length + " " + plural(matches.length, "match", "matches") + " · " : "") +
           rows.length +
-          " visible objects",
+          " " +
+          plural(rows.length, "visible object"),
         "btrd-muted",
       );
       if (!unread) browser.append(countLine);
@@ -6279,10 +6286,7 @@
           );
       const addItem = (action, group) => {
         const [label, , staticHelp] = ACTIONS[action];
-        const help =
-          action === "clone" && !object.ro
-            ? "Create a writable copy of this subvolume."
-            : staticHelp;
+        const help = staticHelp;
         const message = blockReason(action, object);
         const disabled = Boolean(message);
         const control = button(
@@ -8918,6 +8922,13 @@ for (const snapshot of visible) {
               );
             else values[input.name] = input.value;
           }
+          // The server refuses an empty name only when the job runs.
+          if (["create", "clone", "rename"].includes(action) && !values.name.trim()) {
+            reviewButton.disabled = false;
+            dialogError(ui.dialog, "Enter a subvolume name.");
+            form.querySelector('[name="name"]').focus();
+            return;
+          }
           if (values.destination_uuid) {
             const destinationSelect = form.querySelector(
               '[name="destination_uuid"]',
@@ -11425,7 +11436,25 @@ for (const snapshot of visible) {
       }
       return durationWords(lag);
     }
-    function durationWords(seconds) {
+    function durationWords(seconds, precise) {
+      // How long a job ran keeps two units; the ages and lags keep one.
+      if (precise) {
+        for (const [size, unit, next, under] of [
+          [86400, "d", 3600, "h"],
+          [3600, "h", 60, "min"],
+          [60, "min", 1, "s"],
+        ])
+          if (seconds >= size) {
+            const rest = Math.floor((seconds % size) / next);
+            return (
+              Math.floor(seconds / size) +
+              " " +
+              unit +
+              (rest ? " " + rest + " " + under : "")
+            );
+          }
+        return seconds + " s";
+      }
       for (const [size, unit] of [
         [86400, "day"],
         [3600, "hour"],
@@ -13763,7 +13792,14 @@ for (const snapshot of visible) {
           const encoder = new win.TextEncoder();
           let kept = "";
           for (const letter of text) {
-            if (encoder.encode(kept + letter).length > 100) break;
+            if (encoder.encode(kept + letter).length > 100) {
+              // Cut between words; where a long word would take most of the name with it, cut at the limit.
+              const words = /[\p{L}\p{M}\p{N}]/u.test(letter)
+                ? kept.replace(/[\p{L}\p{M}\p{N}]+$/u, "")
+                : kept;
+              const cut = words.replace(/[\s\p{Pd}\p{Ps}\p{Pi}\p{Pc}.,;:!?&+|·'"]+$/u, "");
+              return cut.length * 2 < kept.length ? kept : cut;
+            }
             kept += letter;
           }
           return kept;
@@ -13960,11 +13996,13 @@ for (const snapshot of visible) {
       form.addEventListener("input", editor.sync);
       form.addEventListener("change", editor.sync);
       editor.sync();
-      const errors = el("p", "", { class: "btrd-error", role: "alert" });
+      const errors = el("p", "", { class: "btrd-error btrd-form-error", role: "alert" });
       errors.hidden = true;
       const reviewBox = el("div", undefined, { class: "btrd-review-box" });
       reviewBox.hidden = true;
-      ui.body.append(errors, reviewBox);
+      ui.body.append(reviewBox);
+      // Above the buttons, outside the scrolling body: read without scrolling.
+      ui.dialog.insertBefore(errors, ui.foot);
       let payload = null,
         confirmButton = null,
         step = 1;
@@ -14006,7 +14044,7 @@ for (const snapshot of visible) {
           const unnamed = step === 1 && nameInput.value.trim() === "";
           errors.textContent = unnamed ? "Enter a job name." : "";
           errors.hidden = !unnamed;
-          if (unnamed) return;
+          if (unnamed) return nameInput.focus();
           if (step < 3) showStep(step + 1);
         },
         { class: "btrd-primary" },
@@ -14194,8 +14232,31 @@ for (const snapshot of visible) {
         definitionsCache = null;
         // Before the redraw: its inventory read can take tens of seconds.
         if (failed) keepError(outcome, code);
-        await load();
+        const read = await load();
         if (outcome && !failed) message(outcome);
+        else if (!existing && !failed) {
+          const made =
+            (wizard ? "Replication job" : "Policy") +
+            " “" +
+            payload.name +
+            "” created" +
+            (active ? " and enabled." : ". It is not enabled.");
+          // The line may hold the reason of a failed read, or a standing warning (paintStatus): neither is replaced.
+          const status = root.querySelector("[role=status]");
+          if (status?.dataset.error === "true") {
+            const standing = status.textContent;
+            const marker = "Current list warning: ";
+            const at = standing.indexOf(marker);
+            const warning = at >= 0 ? standing.slice(at + marker.length) : standing;
+            message(
+              made +
+                (read === false
+                  ? " The list could not be read again: " + standing
+                  : " " + marker + warning),
+              true,
+            );
+          } else message(made);
+        }
       };
       const reviewButton = button(
         wizard
@@ -14228,8 +14289,12 @@ for (const snapshot of visible) {
           errors.textContent = problem;
           errors.hidden = !problem;
           if (problem) {
-            errors.scrollIntoView?.({ block: "nearest" });
             reviewButton.disabled = false;
+            // The name is at the top of a long form: its refusal takes the user there.
+            if (nameInput.value.trim() === "") {
+              nameInput.scrollIntoView?.({ block: "center" });
+              nameInput.focus({ preventScroll: true });
+            } else errors.scrollIntoView?.({ block: "nearest" });
             return;
           }
           // Everything the review shows is read here, before any wait, from the
@@ -15015,6 +15080,106 @@ for (const snapshot of visible) {
         ),
       );
     }
+    function cancelJob(job, definitions) {
+      // BTRD_DEVICE_JOBS and rollback: the server refuses to cancel these once running.
+      const deviceJob = ["device-add", "device-remove", "device-replace", "device-resize"].includes(job.type);
+      const nonCancellableRunning = deviceJob || job.type === "rollback";
+      const refused = job.state === "running" && deviceJob;
+      const ui = openActionDialog("Cancel job");
+      const named = [
+        jobTitle(job, definitions),
+        definitions.find((d) => d.id === job.definition_id)?.name,
+        jobOrigin(job),
+      ].filter(Boolean);
+      ui.body.append(
+        el("p", (refused ? "Job: " : "Cancel this job: ") + named.join(" · ") + "."),
+        el(
+          "p",
+          refused
+            ? job.type === "device-add"
+              ? "Adding a device cannot be cancelled."
+              : "This device operation is cancelled in Devices & Health, not here."
+            : job.state === "queued"
+              ? nonCancellableRunning
+                ? "It is waiting and is removed from the queue. If it has already started by then, it cannot be cancelled here."
+                : "It is waiting and is removed from the queue. If it has started by then, it is asked to stop; what it has already done is not undone."
+              : "It is running and is asked to stop. What it has already done is not undone.",
+        ),
+      );
+      ui.foot.append(
+        button("Close", () => closeLayer(ui.layer), {
+          class: "btrd-secondary",
+        }),
+      );
+      if (refused) return;
+      ui.foot.append(
+        button(
+          "Confirm cancel",
+          once(async () => {
+            try {
+              await perform("cancel", { job_id: job.id });
+              closeLayer(ui.layer);
+              await load();
+            } catch {}
+          }),
+          { "data-confirm": true, class: "btrd-danger" },
+        ),
+      );
+    }
+    // What goes is chosen by the server (btrdHistoryDeleteFinished) when it is asked; "total" is what the page counts now.
+    function deleteFinishedJobs(request, filters, total) {
+      const ui = openActionDialog("Delete finished jobs");
+      ui.body.append(
+        el(
+          "p",
+          request.everything
+            ? "Delete the records of all finished jobs. The filters are ignored."
+            : "Delete the records of finished jobs matched by these filters: " +
+                filters +
+                ".",
+        ),
+        ...(total &&
+        (!request.everything ||
+          (request.group === "all" && request.type === "all"))
+          ? [
+              el(
+                "p",
+                total +
+                  " finished job " +
+                  plural(total, "record matches", "records match") +
+                  " now.",
+              ),
+            ]
+          : []),
+        el(
+          "p",
+          "Only job records are removed, never data. Queued or running work, recovery data, retained originals, damaged journals and records that control a scrub or balance are kept." +
+            (request.everything
+              ? ""
+              : " Records with recorded results, the newest result of each policy or replication and a device replace that may go on are kept too."),
+          "btrd-muted",
+        ),
+      );
+      ui.foot.append(
+        button("Close", () => closeLayer(ui.layer), {
+          class: "btrd-secondary",
+        }),
+        button(
+          "Confirm delete",
+          once(async () => {
+            try {
+              const answer = await perform("jobs_delete_finished", request);
+              closeLayer(ui.layer);
+              jobsNotice = (answer && answer.message) || "";
+              jobsPage = 1;
+              jobsData = null;
+              await render();
+            } catch {}
+          }),
+          { "data-confirm": true, class: "btrd-danger" },
+        ),
+      );
+    }
     async function renderJobs(surface) {
       const actions = el("div", undefined, { class: "btrd-buttons" });
       actions.append(
@@ -15232,23 +15397,23 @@ for (const snapshot of visible) {
       );
       const drop = button(
         "Delete finished jobs",
-        async () => {
-          drop.disabled = true;
-          try {
-            const answer = await perform("jobs_delete_finished", {
-              group: jobsFilter,
-              type: jobsType,
-              everything: jobsEverything,
-            });
-            jobsNotice = (answer && answer.message) || "";
-            jobsPage = 1;
-            jobsData = null;
-            await render();
-          } catch {
-            drop.disabled = false;
-          }
-        },
-        { class: "btrd-danger", "data-delete-finished": "" },
+        () =>
+          deleteFinishedJobs(
+            { group: jobsFilter, type: jobsType, everything: jobsEverything },
+            ["Job status", "Job type"]
+              .map(
+                (label) =>
+                  label +
+                  " “" +
+                  toolbar.querySelector('[aria-label="' + label + '"]')
+                    .selectedOptions[0].textContent +
+                  "”",
+              )
+              .join(", "),
+            total,
+          ),
+        // data-operations: a dialog finds this button again after a redraw.
+        { class: "btrd-danger", "data-delete-finished": "", "data-operations": "delete-finished" },
       );
       drop.disabled = !data || Boolean(jobsError);
       toolbar.append(everything, drop);
@@ -15546,7 +15711,7 @@ for (const snapshot of visible) {
         unverified.some((stage) => stage.evidence?.code !== "JOURNAL_DAMAGED")
       )
         alert(
-          "Old snapshot deletion on the receiver could not be checked. Nothing was marked as deleted.",
+          "Some old snapshot deletions of this run could not be checked. Those snapshots were not marked as deleted.",
         );
       if (
         unverified.some((stage) => stage.evidence?.code === "JOURNAL_DAMAGED")
@@ -15607,7 +15772,7 @@ for (const snapshot of visible) {
       if (!active && (started || finished))
         times.push("Finished: " + (finished ? dateTime(finished) : "Unknown"));
       if (started && ended >= started)
-        times.push("Elapsed: " + (ended - started) + " s");
+        times.push("Elapsed: " + durationWords(ended - started, true));
       if (job.updated) times.push("Last update: " + dateTime(job.updated));
       if (times.length)
         body.append(el("p", times.join(" · "), "btrd-muted btrd-job-times"));
@@ -15698,12 +15863,11 @@ for (const snapshot of visible) {
           ["queued", "running"].includes(job.state) &&
           !(job.type === "rollback" && job.state === "running")
         ) {
-          const cancel = button("Cancel owned job", async () => {
-            try {
-              await perform("cancel", { job_id: job.id });
-              await load();
-            } catch {}
-          });
+          const cancel = button(
+            "Cancel owned job",
+            () => cancelJob(job, definitions),
+            { "data-operations": "cancel-" + job.id },
+          );
           buttons.append(cancel);
         }
         if (
@@ -19137,6 +19301,7 @@ for (const snapshot of visible) {
       if (top) win.scrollTo(0, top);
     }
     // Reads what the server has stored. No disk is touched.
+    // Answers false when the list could not be read.
     async function load({ quiet = false } = {}) {
       if (stopped || folded) return;
       const ticket = ++epoch;
@@ -19155,7 +19320,7 @@ for (const snapshot of visible) {
             render();
             message(error && error.message ? error.message : String(error), true);
           }
-          return;
+          return false;
         }
         if (stopped || ticket !== epoch) return;
         await apply(data, ticket, quiet && Boolean(inventory));

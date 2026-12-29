@@ -1359,6 +1359,7 @@ test("jobs name their object, show real progress and keep finished stage evidenc
   everything.checked = true;
   everything.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   await click(dom, button(doc, "Delete finished jobs"));
+  await click(dom, button(doc, "Confirm delete"));
   assert.deepEqual({ ...calls.find((call) => call.action === "jobs_delete_finished").payload }, { group: "all", type: "replication", everything: true });
   assert.match(doc.querySelector(".btrd-section").textContent, /Deleted 1 finished job record/);
   app.stop();
