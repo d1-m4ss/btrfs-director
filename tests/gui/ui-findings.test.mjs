@@ -128,7 +128,7 @@ test("Delete finished jobs asks first and names which and how many; only Confirm
   assert.deepEqual(said(doc), [
     "Delete the records of finished jobs matched by these filters: Job status “All”, Job type “All types”.",
     "2 finished job records match now.",
-    "Only job records are removed, never data. Queued or running work, recovery data, retained originals, damaged journals and records that control a scrub or balance are kept. Records with recorded results, the newest result of each policy or replication and a device replace that may go on are kept too.",
+    "Only job records are removed, never data. Queued or running work, recovery data, retained originals, damaged journals and records that control a scrub or balance are kept. The newest result of each policy or replication and a device replace that may go on are kept too.",
   ]);
   await click(button(dialog(doc), "Close"));
   assert.equal(dialog(doc), null);
@@ -173,7 +173,10 @@ test("Delete record removes one chosen finished job after confirmation and is hi
   await nav(doc, "Jobs");
   assert.equal(card(doc, "run1").querySelector('[data-delete-job]'), null, "running job has no Delete record");
   assert.equal(card(doc, "held1").querySelector('[data-delete-job]'), null, "held job has no Delete record");
-  await click(card(doc, "done1").querySelector('[data-delete-job="done1"]'));
+  const headerDelete = card(doc, "done1").querySelector('.btrd-job-summary [data-delete-job="done1"]');
+  assert.ok(headerDelete, "delete icon button is visible on the collapsed job card header");
+  await click(headerDelete);
+  assert.equal(card(doc, "done1").querySelector("details").open, false, "clicking the header delete icon does not expand the card");
   assert.equal(sent(calls, "jobs_delete_one").length, 0, "one click sends nothing");
   assert.equal(dialog(doc).getAttribute("aria-label"), "Delete job record");
   assert.deepEqual(said(doc), [

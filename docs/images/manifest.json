@@ -3,8 +3,8 @@
   "synthetic": true,
   "source": "tests/gui/gallery.fixture.mjs with the demo names of tools/capture-screenshots.mjs; no real inventories or files",
   "source_hashes": {
-    "src/frontend/BTRDWorkspace.js": "06f4c839ba16ebb94e1848fa81f1d0a39a057f72d39f90b0fcba4f0d4d9209a7",
-    "src/frontend/BTRDWorkspace.css": "a90d8bc3ff9c6678b8ac5b6aa45e104d073bdb6836f32637a231315147d07c64",
+    "src/frontend/BTRDWorkspace.js": "5c0dfa5145ad1a5ad9eb93b9d5d833df42e57d2c1e7137b1b2d02658805b7ece",
+    "src/frontend/BTRDWorkspace.css": "7684bf21764f76b33b0da8e11defe8b7358dd6217a9cc30e106481e68152d9a1",
     "src/frontend/tokens.css": "cbc6fc964644a477802004210f71473b8ccd789c30757939afde77f18d611955",
     "src/frontend/components.css": "751e207ec0070eac25094b06da7208a3c9e2ab767b6c46a335ad3e7a9116b0f9"
   },
@@ -79,7 +79,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "6a000d2e58ab816a15603e3a9e1b55407536f653027a196eda35adadb81739ad"
+      "sha256": "51abdb2bb557893709584c897fa54325a48251134f38879e848564c5bea696ec"
     },
     {
       "file": "settings.png",

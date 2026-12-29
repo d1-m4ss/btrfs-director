@@ -15158,7 +15158,7 @@ for (const snapshot of visible) {
           "Only job records are removed, never data. Queued or running work, recovery data, retained originals, damaged journals and records that control a scrub or balance are kept." +
             (request.everything
               ? ""
-              : " Records with recorded results, the newest result of each policy or replication and a device replace that may go on are kept too."),
+              : " The newest result of each policy or replication and a device replace that may go on are kept too."),
           "btrd-muted",
         ),
       );
@@ -15706,11 +15706,36 @@ for (const snapshot of visible) {
         cleanupWarning(job)
       )
         status.dataset.severity = "warning";
-      summary.append(
-        titleWrap,
-        status,
+      const damagedJournal =
+        job.problem === "invalid_journal" &&
+        !["queued", "running"].includes(job.state);
+      const canDeleteRecord =
+        !["queued", "running", "recovery_required"].includes(job.state) &&
+        !damagedJournal &&
+        !job.holds;
+      const meta = el("span", undefined, { class: "btrd-job-meta" });
+      meta.append(
         el("span", job.created ? dateTime(job.created) : "", "btrd-muted"),
       );
+      if (canDeleteRecord)
+        meta.append(
+          button(
+            svgIcon("delete"),
+            (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              deleteJob(job, definitions);
+            },
+            {
+              class: "btrd-danger btrd-job-delete-icon",
+              "aria-label": "Delete job record " + job.id,
+              title: "Delete record",
+              "data-delete-job": job.id,
+              "data-operations": "delete-" + job.id,
+            },
+          ),
+        );
+      summary.append(titleWrap, status, meta);
       const feedback = el("span", undefined, { class: "btrd-job-feedback" });
       const progress = jobProgress(job);
       if (progress) feedback.append(progress);
@@ -15738,9 +15763,6 @@ for (const snapshot of visible) {
           (job.type === "acl" && job.payload?.acl?.recursive === true))
       )
         feedback.append(el("p", "A snapshot taken while this job ran may show it half done.", "btrd-muted"));
-      const damagedJournal =
-        job.problem === "invalid_journal" &&
-        !["queued", "running"].includes(job.state);
       if (job.problem === "invalid_journal")
         alert(
           "Saved job journal requires inspection. Its retained data is kept." +
@@ -15992,16 +16014,10 @@ for (const snapshot of visible) {
               );
             }),
           );
-        if (
-          !["queued", "running", "recovery_required"].includes(job.state) &&
-          !damagedJournal &&
-          !job.holds
-        )
+        if (canDeleteRecord)
           buttons.append(
             button("Delete record", () => deleteJob(job, definitions), {
               class: "btrd-danger",
-              "data-delete-job": job.id,
-              "data-operations": "delete-" + job.id,
             }),
           );
         if (damagedJournal)

@@ -1,1 +1,1 @@
-{"schema":1,"id":"btrfs.director","name":"BTRFS Director","version":"2026.12.29.3","architecture":"x86_64","state_schema":1,"automation_default":false,"license":"GPL-3.0-or-later","acceptance":"separate-native-evidence-required"}
+{"schema":1,"id":"btrfs.director","name":"BTRFS Director","version":"2026.12.29.4","architecture":"x86_64","state_schema":1,"automation_default":false,"license":"GPL-3.0-or-later","acceptance":"separate-native-evidence-required"}

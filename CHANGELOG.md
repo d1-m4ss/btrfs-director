@@ -1,3 +1,9 @@
+### 2026.12.29.4
+
+- **Fix:** `Delete finished jobs` now also deletes cancelled and failed job records that hold nothing (for example a `Create` that was refused because the name was taken), not only completed ones. Running work, recovery and retained data, damaged journals, scrub and balance control records and the newest result of each policy or replication are still kept.
+- **Jobs:** a trash icon in the header of each finished job card deletes that one record (after a confirmation) without opening the card.
+- **Plugins page:** the plugin now shows its name, a short description and a Support Thread link in the Unraid plugin list.
+
 ### 2026.12.29.3
 
 - **Jobs:** added a `Delete record` button inside each finished job card (with confirmation) to remove a single chosen job record without touching data, while keeping active, recovery, retained-hold, damaged-journal and scrub/balance control records protected and preserving policy last-result history.

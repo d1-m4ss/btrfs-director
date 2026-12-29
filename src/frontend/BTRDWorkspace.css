@@ -866,7 +866,10 @@ html:has(#btrfs-director dialog[open]), html:has(#btrfs-director dialog[open]) b
 #btrfs-director[data-screen="jobs"] .btrd-job-summary {grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) max-content;gap:var(--space-4);color:var(--text-secondary)}
 #btrfs-director[data-screen="jobs"] .btrd-job-summary strong {color:var(--text-primary);font-weight:600;font-size:11.5px;font-family:var(--font-mono)}
 #btrfs-director[data-screen="jobs"] .btrd-job-subtitle {color:var(--text-muted);font-size:11px;margin-top:3px;font-family:var(--font-ui)}
-#btrfs-director[data-screen="jobs"] .btrd-job-summary>.btrd-muted {font-family:var(--font-mono);font-size:11px;white-space:nowrap;color:var(--text-muted)}
+#btrfs-director[data-screen="jobs"] .btrd-job-summary>.btrd-muted, #btrfs-director[data-screen="jobs"] .btrd-job-meta>.btrd-muted {font-family:var(--font-mono);font-size:11px;white-space:nowrap;color:var(--text-muted)}
+#btrfs-director .btrd-job-meta {display:inline-flex;align-items:center;justify-content:flex-end;gap:var(--space-4);white-space:nowrap}
+#btrfs-director .btrd-job-delete-icon {display:inline-flex;align-items:center;justify-content:center;padding:var(--space-2);min-height:26px;min-width:26px}
+#btrfs-director .btrd-job-delete-icon svg {width:14px;height:14px}
 #btrfs-director[data-screen="jobs"] .btrd-job-status {font-size:11px;color:var(--text-secondary)}
 #btrfs-director[data-screen="jobs"] .btrd-job progress {width:min(460px,100%);height:6px}
 #btrfs-director[data-screen="jobs"] .btrd-job-feedback>span {font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)}

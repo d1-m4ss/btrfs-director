@@ -1,5 +1,5 @@
 <?xml version="1.0" standalone="yes"?>
-<PLUGIN name="btrfs.director" author="d1-m4ss" version="@VERSION@" min="7.3.3" icon="btrfs.director.png" launch="Main/BTRFSDirector" pluginURL="@PLUGIN_URL@">
+<PLUGIN name="btrfs.director" author="d1-m4ss" version="@VERSION@" min="7.3.3" icon="btrfs.director.png" launch="Main/BTRFSDirector" support="https://forums.unraid.net/topic/201767-plugin-btrfs-director/" pluginURL="@PLUGIN_URL@">
 <CHANGES>@CHANGES@</CHANGES>
 <FILE Run="/bin/bash"><INLINE><![CDATA[
 set -euo pipefail

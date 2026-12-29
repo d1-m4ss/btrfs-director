@@ -67,7 +67,6 @@ function btrdHistoryDeleteFinished(array $ctx,array $input): array {
   if(isset($pinned[$id])){$kept['needed by scrub or balance control']=($kept['needed by scrub or balance control']??0)+1;continue;}
   if(!$everything){
    if(btrdDeviceReplaceLeft($job)){$kept['needed to control a replace that may go on (Everything deletes them)']=($kept['needed to control a replace that may go on (Everything deletes them)']??0)+1;continue;}
-   if($job['state']!=='completed'&&($job['retained']||btrdNativeJournalRefs($ctx,$job,true))){$kept['with recorded results (Everything deletes them)']=($kept['with recorded results (Everything deletes them)']??0)+1;continue;}
    if(isset($latest[$id])){$kept['newest result of a policy or replication']=($kept['newest result of a policy or replication']??0)+1;continue;}
   }
   $chosen[$id]=$job['revision'];

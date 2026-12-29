@@ -337,27 +337,27 @@ test("an overwrite restore holds its original until release, then Delete finishe
   assert.deepEqual(out, { state: "completed", before: [FREE, FREE, REF], offered: 1, kept: 0, after: [FREE, FREE, FREE], left: 0, deleted: 1 });
 });
 
-test("Everything ignores the filters and removes recorded and newest results", async () => {
+test("Everything ignores the filters and removes newest results and closed replaces", async () => {
   const out = await scenario(
-    `${someRef}btrdStateCas($ctx,'definitions','p1',0,['schema'=>1,'enabled'=>false,'source'=>$ref]);foreach(['newest'=>${finished("replication", "completed")}+['definition_id'=>'p1'],'recorded'=>['retained'=>[['reason'=>'native-create-stage']]]+${finished("snapshot", "failed")},'queued'=>${finished("delete", "queued")}]as$id=>$row)btrdStateCas($ctx,'jobs',$id,0,$row);$filters=['group'=>'active','type'=>'delete'];$plain=btrdHttpMutation('jobs_delete_finished',['group'=>'all','type'=>'all','everything'=>false],$ctx)['deleted'];$all=btrdHttpMutation('jobs_delete_finished',$filters+['everything'=>true],$ctx)['deleted'];return ['plain'=>$plain,'all'=>$all,'left'=>array_column(btrdStateList($ctx,'jobs'),'id')];`,
+    `${someRef}btrdStateCas($ctx,'definitions','p1',0,['schema'=>1,'enabled'=>false,'source'=>$ref]);foreach(['newest'=>${finished("replication", "completed")}+['definition_id'=>'p1'],'replace'=>['type'=>'device-replace','device_outcome'=>'unreadable']+${finished("device-replace", "failed")},'queued'=>${finished("delete", "queued")}]as$id=>$row)btrdStateCas($ctx,'jobs',$id,0,$row);$filters=['group'=>'active','type'=>'delete'];$plain=btrdHttpMutation('jobs_delete_finished',['group'=>'all','type'=>'all','everything'=>false],$ctx)['deleted'];$all=btrdHttpMutation('jobs_delete_finished',$filters+['everything'=>true],$ctx)['deleted'];return ['plain'=>$plain,'all'=>$all,'left'=>array_column(btrdStateList($ctx,'jobs'),'id')];`,
     settings,
   );
   assert.deepEqual(out, { plain: 0, all: 2, left: ["queued"] });
 });
 
-test("Delete finished jobs without Everything deletes completed create and convert records that hold nothing", async () => {
+test("Delete finished jobs without Everything deletes finished create, convert and cancelled records that hold nothing", async () => {
   const out = await scenario(
     `${someRef}btrdStateCas($ctx,'definitions','p1',0,['schema'=>1,'enabled'=>false,'source'=>$ref]);
     btrdStateCas($ctx,'jobs','created',0,['retained'=>[['reason'=>'native-create-stage']]]+${finished("create", "completed")});
     btrdStateCas($ctx,'jobs','converted',0,['retained'=>[['reason'=>'conversion-original','path_token'=>'']]]+${finished("convertdirectory", "completed")});
+    btrdStateCas($ctx,'jobs','cancelled_stage',0,['retained'=>[['reason'=>'native-create-stage']]]+${finished("create", "cancelled")});
     btrdStateCas($ctx,'jobs','newest',0,${finished("policy", "completed")}+['definition_id'=>'p1']);
-    btrdStateCas($ctx,'jobs','failed_stage',0,['retained'=>[['reason'=>'native-create-stage']]]+${finished("create", "failed")});
     $res=btrdHttpMutation('jobs_delete_finished',['group'=>'all','type'=>'all','everything'=>false],$ctx);
     return ['deleted'=>$res['deleted'],'left'=>array_column(btrdStateList($ctx,'jobs'),'id')];`,
     settings,
   );
-  assert.equal(out.deleted, 2);
-  assert.deepEqual(out.left.sort(), ["failed_stage", "newest"]);
+  assert.equal(out.deleted, 3);
+  assert.deepEqual(out.left.sort(), ["newest"]);
 });
 
 test("jobs_delete_one removes only the chosen finished job, remembers policy last result, and refuses protected jobs", async () => {
