@@ -150,7 +150,7 @@ test("a review of the File Manager waits in the status area of that window", asy
     await nav(page.doc, "Subvolumes");
     await click(page.doc.querySelector('[data-ref-uuid="b"]'));
     await tab(page.doc, "snapshots");
-    await click([...page.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((node) => node.textContent === "File Manager"));
+    await click([...page.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((node) => node.textContent === "File Manager / Diff"));
     await flush();
     const manager = page.doc.querySelector('[aria-label="Snapshot File Manager"]');
     const press = (label) => click([...manager.querySelectorAll("button")].find((node) => node.textContent === label));

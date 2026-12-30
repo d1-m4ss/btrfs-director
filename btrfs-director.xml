@@ -6,7 +6,7 @@
   <Beta>true</Beta>
   <MinVer>7.3.3</MinVer>
   <Category>Tools:Utilities</Category>
-  <Icon>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/src/images/btrfs.director.png</Icon>
+  <Icon>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/src/images/btrfs.director.png</Icon>
   <Support>https://forums.unraid.net/topic/201767-plugin-btrfs-director/</Support>
   <Project>https://github.com/d1-m4ss/btrfs-director</Project>
   <ReadMe>https://github.com/d1-m4ss/btrfs-director/blob/main/README.md</ReadMe>
@@ -27,10 +27,10 @@
     Developed and maintained by d1-m4ss, using AI-assisted coding tools.
   </Overview>
   <ExtraSearchTerms>btrfs snapshots subvolume btrbk replication restore file manager scrub balance</ExtraSearchTerms>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/overview.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/subvolumes.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/file-manager.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/snapshot-policy.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/maintenance.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.29.4/docs/images/jobs.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/overview.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/subvolumes.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/file-manager.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/snapshot-policy.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/maintenance.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/d1-m4ss/btrfs-director/2026.12.30.1/docs/images/jobs.png</Screenshot>
 </Plugin>

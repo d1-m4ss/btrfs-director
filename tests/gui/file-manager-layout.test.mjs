@@ -96,7 +96,7 @@ async function open(browser, width, mode) {
   await root.locator('[data-tab="snapshots"]').click();
   await root
     .locator('tr[data-snapshot-uuid="c"]')
-    .getByRole("button", { name: "File Manager" })
+    .getByRole("button", { name: "File Manager / Diff" })
     .click();
   await page.waitForSelector(".btrd-file-dialog");
   return { page, errors };

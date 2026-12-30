@@ -44,7 +44,24 @@ sub entry {my($root,$path,$links,$content)=@_;my$hash=$content//1;internal_root_
 sub entries {my($d)=@_;my@all;while(1){$!=0;my$name=readdir($d);last unless defined$name;push@all,$name if$name ne'.'&&$name ne'..';}fail('WORKFLOW_FAILED','A folder could not be read to the end: '.$!)if$!;return sort@all;}
 sub names {my($dir,$max)=@_;$max//=100000;opendir(my$d,anchor($dir))or fail('Read directory');my@names=entries($d);closedir($d);fail('FILE_LIMIT','Directory exceeds entry limit')if$max&&@names>$max;return@names;}
 sub selection {my($tokens)=@_;fail('INVALID_INPUT','Select between1 and1000 paths')unless ref($tokens)eq'ARRAY'&&@$tokens&&@$tokens<=1000;my(%seen,@out);for my$p(sort map{path_bytes($_)}@$tokens){fail('INVALID_INPUT','Select paths inside snapshot, not its root')if$p eq'';next if$seen{$p}++||grep{index($p,$_.'/')==0}@out;push@out,$p;}return\@out;}
-sub build_plan {my($src,$dst,$p)=@_;my$selected=selection($p->{selection});my$target=path_bytes($p->{target_token}//'');my$mode=$p->{mode}//'';fail('INVALID_INPUT','Unknown restore mode')unless$mode eq'new-only'||$mode eq'overwrite';fail('INVALID_INPUT','New-only restore requires a new direct folder name')if$mode eq'new-only'&&($target eq''||index($target,'/')>=0);my$target_sig=path_sig($dst,$target);$target_sig=stable_identity($target_sig)if$target_sig;fail('NAME_OCCUPIED','New restore folder exists')if$mode eq'new-only'&&$target_sig;fail('INVALID_INPUT','Overwrite target must be an existing directory')if$mode eq'overwrite'&&(!$target_sig||$target_sig->{type}ne'directory');my(%entries,%links,%dstlinks,@conflicts,@exclude);my$total=0;my$walk;$walk=sub{my($path,$recursive)=@_;return if exists$entries{token($path)};fail('FILE_LIMIT','Selection exceeds100000 entries')if keys(%entries)>=100000;my$e=entry($src,$path,\%links,0);fail('IDENTITY_CHANGED','Selected source entry disappeared')unless$e;my$to=$target eq''?$path:$target.'/'.$path;my$d;eval{$d=entry($dst,$to,\%dstlinks,0);1}or do{my$err=$@;if($err=~/Parent is missing/){$d=undef;}else{die$err;}};fail('DESTINATION_TYPE_CONFLICT','Destination type differs from source')if$d&&$d->{identity}{type}ne$e->{identity}{type};$entries{token($path)}={path_token=>token($path),source=>$e,destination=>$d};$total+=$e->{metadata}{size}//0;push@conflicts,token($to)if$d&&$e->{identity}{type}ne'directory';if($recursive&&$e->{identity}{type}eq'directory'){my$dir=open_beneath($src,$path,O_RDONLY|O_DIRECTORY,0);for my$name(names($dir)){$walk->($path.'/'.$name,1);}}};for my$path(@$selected){my@parts=split(m{/},$path);pop@parts;my$parent='';for my$part(@parts){$parent.=($parent eq''?'':'/').$part;$walk->($parent,0);}$walk->($path,1);}my@rows=sort{path_bytes($a->{path_token})cmp path_bytes($b->{path_token})}values%entries;my(%sg,%dg);for my$row(@rows){for my$side(qw(source destination)){next unless$row->{$side}&&$row->{$side}{identity}{type}eq'file';my$groups=$side eq'source'?\%sg:\%dg;$row->{$side}{metadata}{hardlink}=$groups->{$row->{$side}{identity}{ino}}//=($side eq'source'?$row->{path_token}:token($target eq''?path_bytes($row->{path_token}):$target.'/'.path_bytes($row->{path_token})));}}my$plan={schema=>1,selection=>[map{token($_)}@$selected],mode=>$mode,target_token=>token($target),entries=>\@rows,bytes=>$total,conflicts=>\@conflicts,target_identity=>$target_sig,exclusions=>\@exclude};$plan->{hash}=Digest::SHA::sha256_hex($json->encode($plan));$plan->{metadata}=metadata_summary($src,\@rows);return$plan;}
+sub copy_beside_name {
+ my($path,$is_dir)=@_;my@parts=split(m{/},$path);my$leaf=pop@parts;
+ my$renamed=$leaf.'.restore';
+ if(!$is_dir&&$leaf=~/\A(.+?)(\.[^.\/]{1,24})\z/s&&substr($1,0,1)ne'.'){
+  $renamed=$1.'.restore'.$2;
+ }
+ fail('INVALID_INPUT','Derived copy-beside name exceeds path component limit')if length($renamed)>255;
+ return @parts?join('/',@parts,$renamed):$renamed;
+}
+sub copy_beside_target {
+ my($path,$top_map)=@_;
+ return $top_map->{$path}if exists$top_map->{$path};
+ for my$root(sort{length($b)<=>length($a)}keys%$top_map){
+  if(index($path,$root.'/')==0){return $top_map->{$root}.substr($path,length($root));}
+ }
+ return $path;
+}
+sub build_plan {my($src,$dst,$p)=@_;my$selected=selection($p->{selection});my$target=path_bytes($p->{target_token}//'');my$mode=$p->{mode}//'';fail('INVALID_INPUT','Unknown restore mode')unless$mode eq'new-only'||$mode eq'copy-beside'||$mode eq'overwrite';fail('INVALID_INPUT','New-only restore requires a new direct folder name')if$mode eq'new-only'&&($target eq''||index($target,'/')>=0);fail('INVALID_INPUT','Copy-beside restore uses original parent paths')if$mode eq'copy-beside'&&$target ne'';my$target_sig=path_sig($dst,$target);$target_sig=stable_identity($target_sig)if$target_sig;fail('NAME_OCCUPIED','New restore folder exists')if$mode eq'new-only'&&$target_sig;fail('INVALID_INPUT','Target must be an existing directory')if($mode eq'overwrite'||$mode eq'copy-beside')&&(!$target_sig||$target_sig->{type}ne'directory');my%top_beside;if($mode eq'copy-beside'){my@sorted_sel=sort{length($a)<=>length($b)}@$selected;for my$sp(@sorted_sel){next if grep{index($sp,$_.'/')==0}keys%top_beside;my$se=entry($src,$sp,{},0);fail('IDENTITY_CHANGED','Selected source entry disappeared')unless$se;$top_beside{$sp}=copy_beside_name($sp,$se->{identity}{type}eq'directory');}}my(%entries,%links,%dstlinks,@conflicts,@exclude);my$total=0;my$walk;$walk=sub{my($path,$recursive)=@_;return if exists$entries{token($path)};fail('FILE_LIMIT','Selection exceeds100000 entries')if keys(%entries)>=100000;my$e=entry($src,$path,\%links,0);fail('IDENTITY_CHANGED','Selected source entry disappeared')unless$e;my$to=$mode eq'copy-beside'?copy_beside_target($path,\%top_beside):($target eq''?$path:$target.'/'.$path);my$d;eval{$d=entry($dst,$to,\%dstlinks,0);1}or do{my$err=$@;if($err=~/Parent is missing/){$d=undef;}else{die$err;}};fail('NAME_OCCUPIED','Copy-beside target already exists: '.$to)if$mode eq'copy-beside'&&$d&&(exists$top_beside{$path}||$e->{identity}{type}ne'directory');fail('DESTINATION_TYPE_CONFLICT','Destination type differs from source')if$d&&$d->{identity}{type}ne$e->{identity}{type};$entries{token($path)}={path_token=>token($path),dest_path_token=>token($to),source=>$e,destination=>$d};$total+=$e->{metadata}{size}//0;push@conflicts,token($to)if$d&&$e->{identity}{type}ne'directory';if($recursive&&$e->{identity}{type}eq'directory'){my$dir=open_beneath($src,$path,O_RDONLY|O_DIRECTORY,0);for my$name(names($dir)){$walk->($path.'/'.$name,1);}}};for my$path(@$selected){my@parts=split(m{/},$path);pop@parts;my$parent='';for my$part(@parts){$parent.=($parent eq''?'':'/').$part;$walk->($parent,0);}$walk->($path,1);}my@rows=sort{path_bytes($a->{path_token})cmp path_bytes($b->{path_token})}values%entries;my(%sg,%dg);for my$row(@rows){for my$side(qw(source destination)){next unless$row->{$side}&&$row->{$side}{identity}{type}eq'file';my$groups=$side eq'source'?\%sg:\%dg;$row->{$side}{metadata}{hardlink}=$groups->{$row->{$side}{identity}{ino}}//=($side eq'source'?$row->{path_token}:$row->{dest_path_token});}}my$plan={schema=>1,selection=>[map{token($_)}@$selected],mode=>$mode,target_token=>token($target),entries=>\@rows,bytes=>$total,conflicts=>\@conflicts,target_identity=>$target_sig,exclusions=>\@exclude};$plan->{hash}=Digest::SHA::sha256_hex($json->encode($plan));$plan->{metadata}=metadata_summary($src,\@rows);return$plan;}
 # Read from the text alone, as the review shows it: after a name, `..` leads wherever that name points.
 sub link_leaves {
  my($path,$target)=@_;return 1 if$target=~m{\A/};my$depth=()=$path=~m{/}g;my$named=0;
@@ -160,6 +177,9 @@ sub set_owner {my($fh,$uid,$gid)=@_;return chown($uid,$gid,$fh)==1;}
 sub like_its_folder {my($object,$folder)=@_;my@s=stat($folder)or fail('METADATA_FAILED','Cannot read the owner and mode of the folder');set_owner($object,$s[4],$s[5])&&chmod($s[2]&02777,$object)==1 or fail('METADATA_FAILED','Cannot set the owner and mode of the new subvolume');copy_acl($object,$folder);}
 # With an access ACL the group bits of the mode are its mask, so the mode alone would let the group in.
 sub copy_acl {my($object,$folder)=@_;my$has=xattrs($folder);for my$name(qw(system.posix_acl_access system.posix_acl_default)){my$value=$has->{token($name)};next unless defined$value;$value=~tr{-_}{+/};$value=MIME::Base64::decode_base64($value);my$attr=$name;call('fsetxattr',fileno($object),$attr,$value,length($value),0);}}
+sub copy_all_xattrs {my($object,$folder)=@_;my$has=xattrs($folder);for my$tk(sort keys%$has){my$k=$tk;$k=~tr{-_}{+/};my$attr=MIME::Base64::decode_base64($k);my$val=MIME::Base64::decode_base64($has->{$tk});call('fsetxattr',fileno($object),$attr,$val,length($val),0);}}
+sub copy_dir_metadata {my($object,$folder)=@_;my@s=stat($folder)or fail('METADATA_FAILED','Cannot read the owner and mode of the folder');set_owner($object,$s[4],$s[5])&&chmod($s[2]&02777,$object)==1 or fail('METADATA_FAILED','Cannot set the owner and mode of the restored folder');copy_all_xattrs($object,$folder);}
+sub copy_mtime {my($object,$folder)=@_;my$s=sig($folder);my($sec,$nsec)=split(/:/,$s->{mtime},2);my$ts=pack('q<q<q<q<',0,0x3ffffffe,int($sec),int($nsec));call('utimensat',fileno($object),0,$ts,0);}
 sub sync_created {my($stage,$destination)=@_;$stage->sync&&$destination->sync or unsynced('Staged publication sync failed');}
 sub staged_view_parent {
  my($filesystem,$token,$approved)=@_;my$path=path_bytes($token);my$parent=open_beneath($filesystem,$path,O_RDONLY|O_DIRECTORY,1);fail('IDENTITY_CHANGED','Publication parents are not in one filesystem mount')unless mount_id($parent)eq mount_id($filesystem);my$actual=root_identity($parent,$approved,'');for my$key(qw(fsid subvol_id ino)){fail('IDENTITY_CHANGED','Common mount parent identity changed')unless defined($approved->{$key})&&defined($actual->{$key})&&$actual->{$key}eq$approved->{$key};}if(defined$approved->{uuid}){fail('IDENTITY_CHANGED','Common mount parent UUID changed')unless($actual->{uuid}//'')eq$approved->{uuid};}return$parent;
@@ -178,8 +198,12 @@ sub staged_subvolume {
  my$readonly=$op eq'subvolume-snapshot'&&!$p->{writable};private_readonly_destination($destination)if$readonly;
  fail('NAME_TAKEN','Nothing was created: a file or folder with this name is already there.')if name_taken($destination,$name);
  my$stage_name='.btrd-create-'.$id;my$stage=private_child($stage_parent,$stage_name,0);$recovery={container_token=>token($stage_name),container_ino=>sig($stage)->{ino},retained=>JSON::PP::true,stage_id=>$id,stage_root=>$stage_approved,requested_readonly=>$readonly?JSON::PP::true:JSON::PP::false};creation_journal($stage);record({event=>'creation-intent',operation=>$op,recovery=>$recovery});sync_created($stage,$destination);
- my$object=create_subvolume_fd($stage,$source,1);like_its_folder($object,$destination)unless$source;my$base=$approved->{path_token};$base=~tr{-_}{+/};$base=MIME::Base64::decode_base64($base);$base=~s{/$}{};my$stage_base=$stage_approved->{path_token};$stage_base=~tr{-_}{+/};$stage_base=MIME::Base64::decode_base64($stage_base);$stage_base=~s{/$}{};$recovery->{created_snapshot}=root_identity($object,$stage_approved,$stage_base.'/'.$stage_name.'/object');$recovery->{intended_path_token}=token($base.'/'.$name);record({event=>'created-pinned',identity=>$recovery->{created_snapshot},recovery=>$recovery});fail('READBACK_UNVERIFIED','Staged snapshot must remain writable until publication')if$op eq'subvolume-snapshot'&&$recovery->{created_snapshot}{ro};sync_created($stage,$destination);record({event=>'publish-intent',recovery=>$recovery});publish_subvolume($stage,$destination,$name);$recovery->{created_snapshot}{path_token}=token($base.'/'.$name);record({event=>'published',identity=>$recovery->{created_snapshot},recovery=>$recovery});sync_created($stage,$destination);if($readonly){record({event=>'readonly-intent',recovery=>$recovery});set_subvolume_readonly($object);$recovery->{created_snapshot}=root_identity($object,$approved,$base.'/'.$name);record({event=>'readonly-verified',identity=>$recovery->{created_snapshot},recovery=>$recovery});}my$identity=root_identity($object,$approved,$base.'/'.$name);fail('READBACK_UNVERIFIED','Published descriptor identity changed')unless$identity->{uuid}eq$recovery->{created_snapshot}{uuid}&&$identity->{subvol_id}eq$recovery->{created_snapshot}{subvol_id}&&($identity->{ro}?1:0)==($readonly?1:0);record({event=>'completed',identity=>$identity,recovery=>$recovery});return{verified=>JSON::PP::true,identity=>$identity,retained=>$recovery};
+ my$object=create_subvolume_fd($stage,$source,1);like_its_folder($object,$destination)unless$source;my$base=$approved->{path_token};$base=~tr{-_}{+/};$base=MIME::Base64::decode_base64($base);$base=~s{/$}{};my$stage_base=$stage_approved->{path_token};$stage_base=~tr{-_}{+/};$stage_base=MIME::Base64::decode_base64($stage_base);$stage_base=~s{/$}{};$recovery->{created_snapshot}=root_identity($object,$stage_approved,$stage_base.'/'.$stage_name.'/object');$recovery->{intended_path_token}=token($base.'/'.$name);record({event=>'created-pinned',identity=>$recovery->{created_snapshot},recovery=>$recovery});fail('READBACK_UNVERIFIED','Staged snapshot must remain writable until publication')if$op eq'subvolume-snapshot'&&$recovery->{created_snapshot}{ro};sync_created($stage,$destination);record({event=>'publish-intent',recovery=>$recovery});publish_subvolume($stage,$destination,$name);$recovery->{created_snapshot}{path_token}=token($base.'/'.$name);record({event=>'published',identity=>$recovery->{created_snapshot},recovery=>$recovery});sync_created($stage,$destination);if($readonly){record({event=>'readonly-intent',recovery=>$recovery});set_subvolume_readonly($object);$recovery->{created_snapshot}=root_identity($object,$approved,$base.'/'.$name);record({event=>'readonly-verified',identity=>$recovery->{created_snapshot},recovery=>$recovery});}my$identity=root_identity($object,$approved,$base.'/'.$name);fail('READBACK_UNVERIFIED','Published descriptor identity changed')unless$identity->{uuid}eq$recovery->{created_snapshot}{uuid}&&$identity->{subvol_id}eq$recovery->{created_snapshot}{subvol_id}&&($identity->{ro}?1:0)==($readonly?1:0);record({event=>'completed',identity=>$identity,recovery=>$recovery});
+ if($p->{cleanup_stage}){if(defined$journal){close$journal;$journal=undef;}unlinkat_checked($stage,'journal.jsonl');unlinkat_dir($stage_parent,$stage_name);$stage_parent->sync;}
+ return{verified=>JSON::PP::true,identity=>$identity,retained=>$p->{cleanup_stage}?undef:$recovery};
 }
+sub unlinkat_checked {my($dir,$name)=@_;syscall($nr{unlinkat},fileno($dir),$name,0);}
+sub unlinkat_dir {my($dir,$name)=@_;syscall($nr{unlinkat},fileno($dir),$name,0x200);}
 sub root_identity {
  my($fh,$approved,$path)=@_;my$i=btrfs_info($fh);my$f="\0"x1024;ioctl($fh,0x8400941f,$f)or fail('IDENTITY_CHANGED','Filesystem identity unavailable');my$fs=unpack('H*',substr($f,16,16));$fs=~s/\A(.{8})(.{4})(.{4})(.{4})(.{12})\z/$1-$2-$3-$4-$5/;return{%$i,fsid=>$fs,ino=>sig($fh)->{ino},mount_id=>''.$approved->{mount_id},path_token=>token($path),confined=>JSON::PP::true};
 }
@@ -240,6 +264,37 @@ sub restore_files {
  # rsync copies everything directly inside "." once it is in the list, so the root metadata gets a step of its own.
  my$data=mkdirat($container,'data',0700);my$backup=mkdirat($container,'replaced',0700);bind_stage($container);sysopen(my$list,anchor($container).'/selection.list',O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600)or fail('Create copy selection');for my$row(@{$plan->{entries}}){print $list './'.path_bytes($row->{path_token})."\0"or fail('Write copy selection');}$list->flush&&$list->sync or unsynced('Selection sync failed');close$list;record({event=>'copy-intent'});my$source='/btrd/'.$p->{source_alias};command('/usr/bin/rsync','--modify-window=-1','--archive','--hard-links','--acls','--xattrs','--sparse','--numeric-ids','--fsync','--no-recursive','--dirs','--relative','--no-implied-dirs','--one-file-system','--from0','--files-from=/tmp/btrd-stage/selection.list','--',$source.'/','/tmp/btrd-stage/data/');command('/usr/bin/rsync','--modify-window=-1','--archive','--acls','--xattrs','--numeric-ids','--no-recursive','--dirs','--one-file-system','--exclude=*','--',$source.'/','/tmp/btrd-stage/data/');my$manifest=verify_rows($src,$data,$plan,'');record({event=>'stage-verified',manifest_sha256=>$manifest});my$fresh=build_plan($src,$dst,$p);fail('REVIEW_SCOPE_CHANGED','Destination changed during staging')unless$fresh->{hash}eq$plan->{hash};my$target=path_bytes($plan->{target_token});
  if($plan->{mode}eq'new-only'){record({event=>'publish-intent',target_token=>$plan->{target_token}});move_noreplace($container,'data',$dst,$target);my$published=open_beneath($dst,$target,O_RDONLY|O_DIRECTORY,0);$manifest=verify_rows($src,$published,$plan,'');record({event=>'published',target_token=>$plan->{target_token},manifest_sha256=>$manifest});}
+ elsif($plan->{mode}eq'copy-beside'){
+  fail('REVIEW_SCOPE_CHANGED','Target directory identity changed')unless same_metadata(stable_identity(sig($dst)),$plan->{target_identity});
+  my@published;my%created_ancestors;
+  for my$row(@{$plan->{entries}}){
+   my$src_path=path_bytes($row->{path_token});my$dst_path=path_bytes($row->{dest_path_token});
+   next if grep{index($src_path,$_.'/')==0}@published;
+   # Ancestor parent directories that were NOT renamed: create dir in $dst without moving $data/$src_path so renamed children stay staged
+   if($src_path eq$dst_path&&$row->{source}{identity}{type}eq'directory'){
+    my$cur;eval{$cur=entry($dst,$dst_path,{},0);1};
+    next if$cur;
+    my($dp,$dn)=parent_of($dst,$dst_path,1);
+    record({event=>'publish-intent',path_token=>$row->{dest_path_token}});
+    my$nd=mkdirat($dp,$dn,0700);
+    # Pin the immutable read-only snapshot directory (never staging $data, whose mtime changes as children move out).
+    my$sd=open_beneath($src,$src_path,O_RDONLY|O_DIRECTORY,0);
+    $created_ancestors{$dst_path}=[$nd,$sd];
+    record({event=>'published',path_token=>$row->{dest_path_token}});
+    next;
+   }
+   my($dp,$dn)=parent_of($dst,$dst_path,1);my($sp,$sn)=parent_of($data,$src_path,0);
+   record({event=>'publish-intent',path_token=>$row->{dest_path_token}});move_noreplace($sp,$sn,$dp,$dn);record({event=>'published',path_token=>$row->{dest_path_token}});
+   push@published,$src_path if$row->{source}{identity}{type}eq'directory';
+  }
+  # Apply full owner/mode/ACLs/xattrs and mtime deepest-first AFTER children move so mtime is preserved cleanly
+  for my$anc(sort{length($b)<=>length($a)}keys%created_ancestors){
+   my($nd,$sd)=@{$created_ancestors{$anc}};
+   copy_dir_metadata($nd,$sd);copy_mtime($nd,$sd);$nd->sync or unsynced('Restored ancestor sync failed');
+  }
+  my%src_to_dst=map{$_->{path_token}=>$_->{dest_path_token}}@{$plan->{entries}};
+  my(%sl,%dl,@proof);for my$row(@{$plan->{entries}}){my$sp=path_bytes($row->{path_token});my$dp=path_bytes($row->{dest_path_token});my$a=entry($src,$sp,\%sl);my$b=entry($dst,$dp,\%dl);fail('READBACK_UNVERIFIED','Published copy-beside entry unavailable')unless$a&&$b;if($a->{identity}{type}ne'directory'||$sp ne$dp||exists$created_ancestors{$dp}){my%am=%{$a->{metadata}};if(defined$am{hardlink}&&exists$src_to_dst{$am{hardlink}}){$am{hardlink}=$src_to_dst{$am{hardlink}};}fail('READBACK_UNVERIFIED','Published copy-beside content or metadata differ')unless same_metadata(\%am,$b->{metadata});}push@proof,{path_token=>$row->{dest_path_token},metadata=>$b->{metadata}};}$manifest=Digest::SHA::sha256_hex($json->encode(\@proof));
+ }
  else{my$dest=$target eq''?$dst:open_beneath($dst,$target,O_RDONLY|O_DIRECTORY,0);fail('REVIEW_SCOPE_CHANGED','Target directory identity changed')unless same_metadata(stable_identity(sig($dest)),$plan->{target_identity});my@published;my%dirs=map{my$path=path_bytes($_->{path_token});$_->{source}{identity}{type}eq'directory'?($path=>$_->{destination}):()}@{$plan->{entries}};
   for my$row(@{$plan->{entries}}){my$path=path_bytes($row->{path_token});next if grep{index($path,$_.'/')==0}@published;my($parent,$leaf)=reviewed_parent($dest,$path,\%dirs);my%links;my$current=entry($parent,$leaf,\%links,0);my$expected=$row->{destination};if($expected){fail('REVIEW_SCOPE_CHANGED','Destination disappeared')unless$current;my$a=$current;my$b=$expected;my$am=$a->{metadata};my$bm=$b->{metadata};delete$am->{hardlink};delete$bm->{hardlink};fail('REVIEW_SCOPE_CHANGED','Destination changed before publication')unless$a&&$a->{identity}{ino}eq$b->{identity}{ino}&&same_metadata($am,$bm);}else{fail('REVIEW_SCOPE_CHANGED','Destination appeared before publication')if$current;}
    if($row->{source}{identity}{type}eq'directory'){if(!$current){my($sp,$sn)=parent_of($data,$path,0);record({event=>'publish-intent',path_token=>$row->{path_token}});move_noreplace($sp,$sn,$parent,$leaf);push@published,$path;}next;}
@@ -729,13 +784,211 @@ sub rollback {
  return{verified=>JSON::PP::true,state=>'not-swapped'};
 }
 
+sub diff_unescape {
+ my($s)=@_;
+ $s=~s/\\(?:([0-7]{3})|x([0-9a-fA-F]{2})|(.))/defined$1?chr(oct($1)):defined$2?chr(hex($2)):$3 eq'a'?"\x07":$3 eq'b'?"\x08":$3 eq'e'?"\x1b":$3 eq'f'?"\x0c":$3 eq'n'?"\n":$3 eq'r'?"\r":$3 eq't'?"\t":$3 eq'v'?"\x0b":$3/ge;
+ return$s;
+}
+sub diff_norm_path {
+ my($raw,$root_prefix)=@_;my$p=diff_unescape($raw);$p=~s{\A(?:\./)+}{};
+ if($root_prefix ne''&&($p eq$root_prefix||index($p,$root_prefix.'/')==0)){$p=$p eq$root_prefix?'':substr($p,length($root_prefix)+1);}
+ $p=~s{\A/+}{};$p=~s{/+\z}{};return undef if$p eq''||$p eq'.'||index($p,"\0")>=0;
+ my@parts=split(m{/},$p);for my$seg(@parts){return undef if$seg eq''||$seg eq'.'||$seg eq'..';}
+ return undef if$parts[0]eq'.btrfs-director'||index($parts[0],'.btrd-')==0;
+ return$p;
+}
+sub diff_tokens {
+ my($line)=@_;my(@tok,$cur,$in);$cur='';$in=0;my$len=length($line);
+ for(my$i=0;$i<$len;$i++){my$c=substr($line,$i,1);if($c eq'\\'&&$i+1<$len){$cur.=$c.substr($line,$i+1,1);$i++;$in=1;next;}if($c eq' '||$c eq"\t"){if($in){push@tok,$cur;$cur='';$in=0;}next;}$cur.=$c;$in=1;}
+ push@tok,$cur if$in;return\@tok;
+}
+sub cmd_file_diff {
+ my($fs_fh,$p)=@_;
+ my$fs_alias=$p->{filesystem_alias}//'source/0';
+ my($approved)=grep{$_->{alias}eq$fs_alias}@{$request->{expected_scope}{roots}};
+ fail('INVALID_SCOPE','Approved common filesystem root required')unless$approved;
+ my$from_rel=path_bytes($p->{from_path_token}//'');my$to_rel=path_bytes($p->{to_path_token}//'');
+ fail('INVALID_INPUT','Snapshot relative paths required')if$from_rel eq''||$to_rel eq'';
+ my$from_fh=open_beneath($fs_fh,$from_rel,O_RDONLY|O_DIRECTORY,1);
+ my$to_fh=open_beneath($fs_fh,$to_rel,O_RDONLY|O_DIRECTORY,1);
+ fail('IDENTITY_CHANGED','Snapshots must lie on the same filesystem mount')unless mount_id($from_fh)eq mount_id($fs_fh)&&mount_id($to_fh)eq mount_id($fs_fh);
+ my$fi=root_identity($from_fh,$approved,'');my$ti=root_identity($to_fh,$approved,'');
+ fail('SNAPSHOT_READONLY_REQUIRED','Both diff snapshots must be read-only')unless$fi->{ro}&&$ti->{ro};
+ fail('TOP_LEVEL_FORBIDDEN','Filesystem top level cannot be diffed')if$fi->{subvol_id}eq'5'||$ti->{subvol_id}eq'5';
+ fail('NOT_SUBVOLUME_ROOT','Diff requires exact subvolume roots')unless$fi->{ino}eq'256'&&$ti->{ino}eq'256';
+ fail('CROSS_FILESYSTEM','Diff snapshots must belong to the same filesystem')unless$fi->{fsid}eq$ti->{fsid}&&$fi->{fsid}eq$approved->{fsid};
+ fail('IDENTITY_CHANGED','Older snapshot identity changed')if defined($p->{from_uuid})&&$fi->{uuid}ne$p->{from_uuid};
+ fail('IDENTITY_CHANGED','Newer snapshot identity changed')if defined($p->{to_uuid})&&$ti->{uuid}ne$p->{to_uuid};
+ fail('INVALID_INPUT','Choose two different snapshots to compare')if$fi->{uuid}eq$ti->{uuid};
+ my$from_dir='/btrd/'.$fs_alias.'/'.$from_rel;my$to_dir='/btrd/'.$fs_alias.'/'.$to_rel;
+ my$prefix=$p->{prefix}//'';$prefix=~s{\A/+}{};$prefix=~s{/+\z}{};
+ my$prefix_bytes=$prefix;utf8::encode($prefix_bytes)if utf8::is_utf8($prefix_bytes);
+ my$limit=int($p->{limit}//100000);$limit=100000 if$limit<1||$limit>100000;
+ pipe(my$sr,my$sw)or fail('NATIVE_FAILED','Cannot create send pipe');
+ pipe(my$rr,my$rw)or fail('NATIVE_FAILED','Cannot create dump pipe');
+ # Use an unlinked private temp file for child stderr so children can never deadlock on a full 64 KiB pipe.
+ my$err_path='/tmp/btrd-diff-err.'.$$;
+ sysopen(my$ew,$err_path,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600)or fail('NATIVE_FAILED','Cannot create stderr log');
+ unlink($err_path);
+ my$send_pid=fork();fail('NATIVE_FAILED','Cannot fork btrfs send')unless defined$send_pid;
+ if(!$send_pid){close$sr;close$rr;close$rw;open(STDOUT,'>&',$sw)or _exit(125);open(STDERR,'>&',$ew)or _exit(125);close$sw;close$ew;exec('/tools/btrfs-real','send','-q','--no-data','-p',$from_dir,$to_dir)or _exit(127);}
+ my$recv_pid=fork();fail('NATIVE_FAILED','Cannot fork btrfs receive')unless defined$recv_pid;
+ if(!$recv_pid){close$sw;close$rr;open(STDIN,'<&',$sr)or _exit(125);open(STDOUT,'>&',$rw)or _exit(125);open(STDERR,'>&',$ew)or _exit(125);close$sr;close$rw;close$ew;exec('/tools/btrfs-real','receive','--dump')or _exit(127);}
+ close$sr;close$sw;close$rw;
+ my(%objs,%del,%ofolders,%orig_map);my($root_prefix,$overflow)=('',0);
+ my%ocounts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);
+ my$match_pref=sub{my($path)=@_;return 1 if$prefix_bytes eq'';return$path eq$prefix_bytes||index($path,$prefix_bytes.'/')==0;};
+ my$top_of=sub{my($path)=@_;my$rest=$prefix_bytes eq''?$path:substr($path,length($prefix_bytes));$rest=~s{\A/+}{};my$s=index($rest,'/');return$s<0?'(root)':substr($rest,0,$s);};
+ my$utf8=sub{my($b)=@_;my$bad=0;my$disp=$b;if(!utf8::decode($disp)){$bad=1;$disp=unpack('H*',$b);}return($disp,$bad);};
+ my$resolve_orig=sub{
+  my($p)=@_;
+  return $orig_map{$p}if exists$orig_map{$p};
+  my$cur=$p;
+  while((my$sl=rindex($cur,'/'))>0){
+   my$par=substr($cur,0,$sl);
+   if(exists$orig_map{$par}){return $orig_map{$par}.substr($p,$sl);}
+   $cur=$par;
+  }
+  return $p;
+ };
+ while(my$line=<$rr>){
+  $line=~s/[\r\n]+\z//;next if$line eq''||index($line,'At subvol')==0;
+  my$tok=diff_tokens($line);next if@$tok<2;
+  my($op,$raw)=($tok->[0],$tok->[1]);my%kv;for(my$i=2;$i<@$tok;$i++){my$eq=index($tok->[$i],'=');$kv{substr($tok->[$i],0,$eq)}=substr($tok->[$i],$eq+1)if$eq>0;}
+  if($op eq'subvol'||$op eq'snapshot'){my$r=diff_unescape($raw);$r=~s{\A(?:\./)+}{};$r=~s{\A/+}{};$r=~s{/+\z}{};$root_prefix=$r if$r ne''&&index($r,'/')<0;next;}
+  my$path=diff_norm_path($raw,$root_prefix);next unless defined$path;
+  if($overflow){
+   if($op eq'rename'){my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next unless defined$dest&&$match_pref->($dest);$ocounts{renamed}++;$ocounts{total}++;$ofolders{$top_of->($dest)}++;next;}
+   next if$op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink)\z/&&$path=~/\Ao\d+-\d+-\d+\z/;
+   next unless$match_pref->($path);my$f=$top_of->($path);
+   if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){$ocounts{added}++;$ocounts{total}++;$ofolders{$f}++;}
+   elsif($op eq'unlink'||$op eq'rmdir'){$ocounts{deleted}++;$ocounts{total}++;$ofolders{$f}++;}
+   elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){$ocounts{changed_bytes}+=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;$ocounts{modified}++;$ocounts{total}++;$ofolders{$f}++;}
+   elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){$ocounts{attributes}++;$ocounts{total}++;$ofolders{$f}++;}
+   next;
+  }
+  if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){
+   my$t=$op eq'mkdir'?'directory':$op eq'symlink'?'symlink':($op eq'mknod'||$op eq'mkfifo'||$op eq'mksock')?'special':'file';
+   my$rep=exists$del{$path}?1:0;delete$del{$path}if$rep;
+   $objs{$path}={state=>$rep?'modified':'created',entry_type=>$t,orig_path=>$rep?$path:undef,data_changed=>$rep,attr_changed=>0,replaced=>$rep,changed_bytes=>0};
+  }elsif($op eq'rename'){
+   my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next if!defined$dest||$dest eq$path;
+   my$orig_src=$resolve_orig->($path);
+   if(exists$objs{$path}){
+    my$o=delete$objs{$path};
+    if($o->{state}ne'created'){$orig_map{$dest}=$o->{orig_path}//$orig_src;}
+    if(exists$del{$dest}){delete$del{$dest};if($o->{state}eq'created'){$o->{state}='modified';$o->{orig_path}=$dest;$o->{replaced}=1;$o->{data_changed}=1;}}
+    if($o->{state}eq'renamed'&&defined$o->{orig_path}&&$o->{orig_path}eq$dest){if($o->{data_changed}){$o->{state}='modified';$o->{orig_path}=$dest;}elsif($o->{attr_changed}){$o->{state}='attributes';$o->{orig_path}=$dest;}else{$o=undef;}}
+    $objs{$dest}=$o if$o;
+   }else{delete$del{$dest};$orig_map{$dest}=$orig_src;$objs{$dest}={state=>'renamed',entry_type=>'unknown',orig_path=>$orig_src,data_changed=>0,attr_changed=>0,replaced=>0,changed_bytes=>0};}
+   my$opref=$path.'/';my$npref=$dest.'/';my@mv=grep{index($_,$opref)==0}keys%objs;
+   $objs{$dest}{entry_type}='directory'if@mv&&exists$objs{$dest}&&$objs{$dest}{entry_type}eq'unknown';
+   for my$k(@mv){my$c=delete$objs{$k};$objs{$npref.substr($k,length($opref))}=$c;}
+  }elsif($op eq'unlink'||$op eq'rmdir'){
+   my$t=$op eq'rmdir'?'directory':'file';
+   if(exists$objs{$path}){my$o=delete$objs{$path};next if$o->{state}eq'created';$del{$o->{orig_path}//$resolve_orig->($path)}={entry_type=>$t eq'directory'?'directory':$o->{entry_type}};}
+   else{$del{$resolve_orig->($path)}={entry_type=>$t};}
+  }elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){
+   my$b=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;
+   if(!exists$objs{$path}){$objs{$path}={state=>'modified',entry_type=>'file',orig_path=>$path,data_changed=>1,attr_changed=>0,replaced=>0,changed_bytes=>$b};}
+   else{$objs{$path}{data_changed}=1;$objs{$path}{changed_bytes}+=$b;$objs{$path}{entry_type}='file'if$objs{$path}{entry_type}eq'unknown';$objs{$path}{state}='modified'if$objs{$path}{state}eq'attributes';}
+  }elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){
+   if(!exists$objs{$path}){$objs{$path}={state=>'attributes',entry_type=>'file',orig_path=>$path,data_changed=>0,attr_changed=>1,replaced=>0,changed_bytes=>0};}
+   else{$objs{$path}{attr_changed}=1;}
+  }elsif($op eq'utimes'){$objs{$path}{attr_changed}=1 if exists$objs{$path};}
+  my$cap=$prefix eq''?$limit*2:($limit*2>200000?$limit*2:200000);
+  if(scalar(keys%objs)+scalar(keys%del)>$cap){
+   my$matched=0;for my$k(keys%del){$matched++ if$match_pref->($k);}for my$k(keys%objs){$matched++ if$match_pref->($k);}
+   if($matched>$limit){
+    $overflow=1;
+    for my$k(keys%del){next unless$match_pref->($k);$ocounts{deleted}++;$ocounts{total}++;$ofolders{$top_of->($k)}++;}
+    for my$k(keys%objs){next unless$match_pref->($k);my$st=$objs{$k}{state};my$kd=$st eq'created'?'added':$st eq'renamed'?'renamed':$st eq'attributes'?'attributes':'modified';$ocounts{$kd}++;$ocounts{total}++;$ocounts{changed_bytes}+=$objs{$k}{changed_bytes}||0;$ofolders{$top_of->($k)}++;}
+    %objs=();%del=();
+   }
+  }
+ }
+ close$rr;
+ waitpid($recv_pid,0);my$rc=$?;waitpid($send_pid,0);my$sc=$?;
+ my$err_msg='';seek($ew,0,0);sysread($ew,$err_msg,4096);close$ew;$err_msg=~s/\s+/ /g;$err_msg=~s/\A | \z//g;
+ fail('NATIVE_FAILED','btrfs send/receive diff failed'.($err_msg ne''?': '.$err_msg:''))if$sc||$rc;
+ if($overflow){
+  my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$ofolders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$ofolders{$b}<=>$ofolders{$a}||$a cmp$b}keys%ofolders);
+  splice(@tf,200)if@tf>200;
+  return{prefix=>$prefix,truncated=>JSON::PP::true,truncated_reason=>'count',limit=>$limit,counts=>\%ocounts,top_folders=>\@tf,entries=>[]};
+ }
+ my%counts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);my(%folders,@entries,%top_del);
+ for my$d(sort{length($a)<=>length($b)}grep{$del{$_}{entry_type}eq'directory'}keys%del){
+  my$nest=0;for my$par(keys%top_del){if(index($d,$par.'/')==0){$top_del{$par}++;$nest=1;last;}}$top_del{$d}=0 unless$nest;
+ }
+ my($est_bytes,$size_trunc,$max_json_bytes)=(0,0,36*1024*1024);
+ my$push_entry=sub{
+  my($e)=@_;return if$size_trunc;
+  my$sz=260+length($e->{path})*2+length($e->{path_token})+(defined($e->{old_path})?length($e->{old_path})*2+length($e->{old_path_token}//''):0);
+  $est_bytes+=$sz;
+  if($est_bytes>$max_json_bytes){$size_trunc=1;@entries=();return;}
+  push@entries,$e;
+ };
+ for my$k(keys%del){
+  next if$del{$k}{entry_type}eq'directory';
+  my$cov=0;for my$par(keys%top_del){if(index($k,$par.'/')==0){$top_del{$par}++;$cov=1;last;}}next if$cov;next unless$match_pref->($k);
+  my($disp,$bad)=$utf8->($k);$counts{deleted}++;$counts{total}++;$folders{$top_of->($k)}++;
+  $push_entry->({kind=>'deleted',entry_type=>$del{$k}{entry_type},path=>$disp,path_token=>token($k),old_path=>undef,old_path_token=>undef,replaced=>JSON::PP::false,renamed_modified=>JSON::PP::false,changed_bytes=>0,deleted_items=>0,non_utf8=>$bad?JSON::PP::true:JSON::PP::false,available=>(!$bad&&$del{$k}{entry_type}ne'special')?JSON::PP::true:JSON::PP::false});
+ }
+ for my$d(keys%top_del){
+  next unless$match_pref->($d);my($disp,$bad)=$utf8->($d);$counts{deleted}++;$counts{total}++;$folders{$top_of->($d)}++;
+  $push_entry->({kind=>'deleted',entry_type=>'directory',path=>$disp,path_token=>token($d),old_path=>undef,old_path_token=>undef,replaced=>JSON::PP::false,renamed_modified=>JSON::PP::false,changed_bytes=>0,deleted_items=>$top_del{$d},non_utf8=>$bad?JSON::PP::true:JSON::PP::false,available=>!$bad?JSON::PP::true:JSON::PP::false});
+ }
+ for my$k(keys%objs){
+  next unless$match_pref->($k);my$base=$k;$base=~s{\A.*/}{};next if$base=~/\Ao\d+-\d+-\d+\z/;
+  my$o=$objs{$k};my$kd=$o->{state}eq'created'?'added':$o->{state}eq'renamed'?'renamed':$o->{state}eq'attributes'?'attributes':'modified';
+  my($disp,$bad)=$utf8->($k);my($odisp,$otok,$obad)=(undef,undef,0);
+  if($kd eq'renamed'&&defined$o->{orig_path}&&$o->{orig_path}ne''&&$o->{orig_path}ne$k){($odisp,$obad)=$utf8->($o->{orig_path});$otok=token($o->{orig_path});}
+  my$non=$bad||$obad;$counts{$kd}++;$counts{total}++;$counts{changed_bytes}+=$o->{changed_bytes}||0;$folders{$top_of->($k)}++;
+  $push_entry->({kind=>$kd,entry_type=>$o->{entry_type},path=>$disp,path_token=>token($k),old_path=>$odisp,old_path_token=>$otok,replaced=>$o->{replaced}?JSON::PP::true:JSON::PP::false,renamed_modified=>($kd eq'renamed'&&$o->{data_changed})?JSON::PP::true:JSON::PP::false,changed_bytes=>$o->{changed_bytes}||0,deleted_items=>0,non_utf8=>$non?JSON::PP::true:JSON::PP::false,available=>(!$non&&$o->{entry_type}ne'special')?JSON::PP::true:JSON::PP::false});
+ }
+ my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$folders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$folders{$b}<=>$folders{$a}||$a cmp$b}keys%folders);splice(@tf,200)if@tf>200;
+ my$trunc=($counts{total}>$limit||$size_trunc)?1:0;@entries=$trunc?():sort{$a->{path}cmp$b->{path}}@entries;
+ my$trunc_reason=$counts{total}>$limit?'count':($size_trunc?'size':undef);
+ return{prefix=>$prefix,truncated=>$trunc?JSON::PP::true:JSON::PP::false,truncated_reason=>$trunc_reason,limit=>$limit,counts=>\%counts,top_folders=>\@tf,entries=>\@entries};
+}
+sub cleanup_diff_stage {
+ my($p)=@_;
+ fail('INVALID_SCOPE','Private staging alias required')unless($p->{alias}//'')eq'snapshots/staging';
+ fail('INVALID_INPUT','Durable job ID required')unless($p->{job_id}//'')=~/\A[A-Za-z0-9_-]{1,96}\z/;
+ my$sid=$p->{diff_stage_id}//'';fail('INVALID_INPUT','Bounded stage ID required')unless$sid=~/\Aj[a-f0-9]{40}\z/;
+ my$stage_parent=alias_root('snapshots/staging');
+ my@st=stat($stage_parent);fail('FOREIGN_NAMESPACE','Staging must be a private root-owned subvolume')unless$st[4]==0&&($st[2]&07777)==0700&&$st[1]==256&&btrfs_info($stage_parent)->{subvol_id}ne'5';
+ my$stage_name='.btrd-create-'.$sid;
+ my$s=child_sig($stage_parent,$stage_name);
+ return{verified=>JSON::PP::true,removed=>JSON::PP::false}unless$s;
+ fail('FOREIGN_NAMESPACE','Staging container permissions invalid')unless$s->{type}eq'directory'&&$s->{uid}==0&&($s->{mode}&07777)==0700;
+ my$stage=open_beneath($stage_parent,$stage_name,O_RDONLY|O_DIRECTORY,0);
+ my@kids=names($stage,16);
+ for my$k(@kids){fail('STAGING_NOT_EMPTY','Staging container still holds unexpected entry: '.$k)unless$k eq'journal.jsonl';}
+ my$js=child_sig($stage,'journal.jsonl');
+ if($js){
+  fail('FOREIGN_NAMESPACE','Staging journal permissions invalid')unless$js->{type}eq'file'&&$js->{uid}==0&&($js->{mode}&07777)==0600;
+  my$jfh=open_beneath($stage,'journal.jsonl',O_RDONLY,0);my$line=<$jfh>;close$jfh;
+  my$rec=defined$line?eval{$json->decode($line)}:undef;
+  fail('FOREIGN_NAMESPACE','Staging journal does not belong to this job')unless ref($rec)eq'HASH'&&($rec->{event}//'')eq'creation-intent'&&($rec->{job_id}//'')eq$p->{job_id}&&($rec->{recovery}{container_token}//'')eq token($stage_name);
+  unlinkat_checked($stage,'journal.jsonl')==0 or fail('DELETE_FAILED','Cannot remove staging journal');
+ }
+ close$stage;
+ unlinkat_dir($stage_parent,$stage_name)==0 or fail('DELETE_FAILED','Cannot remove staging container');
+ $stage_parent->sync or unsynced('Staging cleanup sync failed');
+ fail('READBACK_UNVERIFIED','Staging container still exists after cleanup')if child_sig($stage_parent,$stage_name);
+ return{verified=>JSON::PP::true,removed=>JSON::PP::true};
+}
+
 sub main {
  my@u=uname();fail('CAPABILITY_UNAVAILABLE','Linux x86_64 or aarch64 required')unless$^O eq'linux'&&($u[4]eq'x86_64'||$u[4]eq'aarch64');fail('AUTH_REQUIRED','Privileged native worker required')unless$>==0;fail('INVALID_INPUT','Fixed request file required')unless@ARGV==1&&$ARGV[0]eq'/tmp/file-ops.json';umask(0077);local%ENV=(PATH=>'/usr/bin:/bin:/usr/sbin:/sbin',LC_ALL=>'C');
- @nr{qw(openat2 open_tree move_mount mount_setattr)}=(437,428,429,442);@nr{qw(mkdirat renameat2 unlinkat statx fanotify_init fanotify_mark name_to_handle_at fstatfs flistxattr fgetxattr llistxattr lgetxattr fsetxattr fremovexattr)}=$u[4]eq'x86_64'?(258,316,263,332,300,301,303,138,196,193,195,192,190,199):(34,276,35,291,262,263,264,44,13,10,12,9,7,16);
+ @nr{qw(openat2 open_tree move_mount mount_setattr)}=(437,428,429,442);@nr{qw(mkdirat renameat2 unlinkat statx fanotify_init fanotify_mark name_to_handle_at fstatfs flistxattr fgetxattr llistxattr lgetxattr fsetxattr fremovexattr utimensat)}=$u[4]eq'x86_64'?(258,316,263,332,300,301,303,138,196,193,195,192,190,199,280):(34,276,35,291,262,263,264,44,13,10,12,9,7,16,88);
  sysopen(my$input,'/tmp/file-ops.json',O_RDONLY|O_NOFOLLOW)or fail('Request unavailable');my@s=stat($input);fail('INVALID_INPUT','Unsafe private request')unless S_ISREG($s[2])&&$s[4]==0&&($s[2]&07777)==0600&&$s[7]<=262144;my$raw=do{local$/;<$input>};$request=$json->decode($raw);fail('INVALID_INPUT','Unsupported file helper schema')unless ref($request)eq'HASH'&&($request->{schema}//0)==1&&ref($request->{payload})eq'HASH';my$p=$request->{payload};my$op=$request->{operation}//'';open_state_journal($p);return folder_snapshot($p)if$op eq'subvolume-snapshot'&&defined$p->{folder_token};return staged_subvolume($p,$op)if$op eq'subvolume-create'||$op eq'subvolume-snapshot';
  return namespace_create($p)if$op eq'mkdir-private'||$op eq'namespace-create';
  if($op eq'file-manifest'||$op eq'manifest'){my$root=alias_root($p->{alias}//'source/0');fail('SNAPSHOT_READONLY_REQUIRED','Stable manifest requires read-only source')unless btrfs_info($root)->{ro};return source_manifest($root);}
+ if($op eq'file-diff'){my$fs_fh=alias_root($p->{filesystem_alias}//'source/0');return cmd_file_diff($fs_fh,$p);}
  if($op eq'file-plan'||$op eq'file-restore'){my$src=alias_root($p->{source_alias}//'source/0');my$dst=alias_root($p->{destination_alias}//'targets/restore');fail('SNAPSHOT_READONLY_REQUIRED','Restore source is not read-only')unless btrfs_info($src)->{ro};fail('READONLY_DESTINATION','Restore destination is read-only')if btrfs_info($dst)->{ro};fail('TOP_LEVEL_FORBIDDEN','Restore destination must be an exact subvolume')if btrfs_info($dst)->{subvol_id}eq'5';return$op eq'file-plan'?plan_summary(build_plan($src,$dst,$p)):restore_files($src,$dst,$p);}
+ return cleanup_diff_stage($p)if$op eq'directory-cleanup'&&defined$p->{diff_stage_id};
  return directory_operation($p,$op)if$op=~/\Adirectory-(?:plan|move|delete|copy|publish|state|discard|cleanup)\z/;
  return rollback_check($p)if$op eq'rollback-check';
  return rollback($p)if$op eq'rollback';

@@ -54,7 +54,7 @@ async function open(jobs = [], summary = plan) {
   await nav(view.doc, "Subvolumes");
   await click(view.doc.querySelector('[data-ref-uuid="b"]'));
   await tab(view.doc, "snapshots");
-  await click([...view.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((n) => n.textContent === "File Manager"));
+  await click([...view.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((n) => n.textContent === "File Manager / Diff"));
   await flush();
   view.manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   assert.ok(view.manager);

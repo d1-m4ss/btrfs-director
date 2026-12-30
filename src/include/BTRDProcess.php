@@ -19,8 +19,8 @@ function btrdNativeRoot(array $root,bool $mutation): array {
 /** Whether the running job has asked the helper to change anything yet, or changed a record that outlives it before its first journalled step. Its own private folders are no change. */
 function btrdJobTouched(?bool $set=null): bool {static $wrote=false;if($set!==null)$wrote=$set;return$wrote;}
 function btrdExecConfined(array $ctx,string $operation,array $request): array {
- $fileops=['subvolume-create','subvolume-snapshot','file-plan','file-restore','file-manifest','manifest','mkdir-private','namespace-create','directory-plan','directory-move','directory-delete','directory-copy','directory-publish','directory-state','directory-discard','directory-cleanup','rollback-check','rollback','acl-get','acl-set','quota-state','quota'];
- $read=['file-plan','file-manifest','directory-plan','directory-state','rollback-check','acl-get','quota-state','identity','list','readfile','ssh-query','compression-get','nocow-probe','space-du','subvolume-size','property-get','scrub-status','balance-status','device-replace-status','device-blank-check','diagnostics','manifest','browse'];
+ $fileops=['subvolume-create','subvolume-snapshot','file-plan','file-restore','file-manifest','file-diff','manifest','mkdir-private','namespace-create','directory-plan','directory-move','directory-delete','directory-copy','directory-publish','directory-state','directory-discard','directory-cleanup','rollback-check','rollback','acl-get','acl-set','quota-state','quota'];
+ $read=['file-plan','file-manifest','file-diff','directory-plan','directory-state','rollback-check','acl-get','quota-state','identity','list','readfile','ssh-query','compression-get','nocow-probe','space-du','subvolume-size','property-get','scrub-status','balance-status','device-replace-status','device-blank-check','diagnostics','manifest','browse'];
  $write=['subvolume-create','subvolume-snapshot','ssh-retention-delete','cancel-owned','file-restore','directory-move','directory-delete','directory-copy','directory-publish','directory-discard','directory-cleanup','rollback','acl-set','quota','create','snapshot','delete','rename','property-set','compression-set','scrub-start','scrub-resume','scrub-cancel','balance-start','balance-pause','balance-resume','balance-cancel','device-add','device-remove','device-replace','device-resize','device-replace-cancel','device-remove-cancel','device-resize-cancel','device-stats-reset','btrbk','mkdir-private','namespace-create','defrag'];
  if(!in_array($operation,array_merge($read,$write),true))btrdFail('OPERATION_FORBIDDEN','Native operation is not allowlisted');
  $scope=$request['expected_scope']??$ctx['native_scope']??[];$roots=$scope['roots']??[];
@@ -28,7 +28,7 @@ function btrdExecConfined(array $ctx,string $operation,array $request): array {
  $mutation=in_array($operation,$write,true);$aliases=[];
  foreach($roots as&$root){if(!is_array($root))btrdFail('INVALID_SCOPE','Invalid root');$root=btrdNativeRoot($root,$mutation);if(isset($aliases[$root['alias']]))btrdFail('INVALID_SCOPE','Duplicate root alias');$aliases[$root['alias']]=$root;}unset($root);
  $payload=$request['payload']??[];if(!is_array($payload))btrdFail('INVALID_INPUT','Invalid helper payload');
- $heavy=in_array($operation,['delete','snapshot','create','subvolume-create','subvolume-snapshot','btrbk','file-plan','file-restore','manifest','file-manifest','scrub-start','scrub-resume','balance-start','balance-resume','defrag','device-add','device-remove','device-replace','device-resize','directory-plan','directory-move','directory-delete','directory-copy','directory-publish','directory-state','directory-discard','directory-cleanup','rollback','acl-get','acl-set','quota'],true);
+ $heavy=in_array($operation,['delete','snapshot','create','subvolume-create','subvolume-snapshot','btrbk','file-plan','file-restore','file-diff','manifest','file-manifest','scrub-start','scrub-resume','balance-start','balance-resume','defrag','device-add','device-remove','device-replace','device-resize','directory-plan','directory-move','directory-delete','directory-copy','directory-publish','directory-state','directory-discard','directory-cleanup','rollback','acl-get','acl-set','quota'],true);
  // As long as the data is large: balance-like work, transfers and copies (btrfs send cannot resume), and the
  // content comparison of an interrupted copy. A dead SSH connection ends through ssh's ServerAlive. A scrub is
  // the kernel's: declared failed after a day, its uncorrectable errors never reached the plugin.
@@ -55,7 +55,7 @@ function btrdExecConfined(array $ctx,string $operation,array $request): array {
  $input=json_encode($envelope,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
  if(strlen($input)>=262144)btrdFail('INVALID_INPUT','Helper request exceeds limit');
  if($mutation&&!in_array($operation,['mkdir-private','namespace-create'],true))btrdJobTouched(true);
- $limits=['timeout'=>$timeout,'max_output'=>16777216]+(isset($ctx['process_abort'])?['abort'=>$ctx['process_abort']]:[]);
+ $limits=['timeout'=>$timeout,'max_output'=>$operation==='file-diff'?50331648:16777216]+(isset($ctx['process_abort'])?['abort'=>$ctx['process_abort']]:[]);
  if(isset($ctx['process'])&&is_callable($ctx['process']))$result=($ctx['process'])([$helper],$input,$limits);
  else $result=btrdNativeProcess([$helper],$input,$timeout,$limits);
  if(is_array($result)&&isset($result['stdout'])){
@@ -84,7 +84,8 @@ function btrdNativeProcess(array $argv,string $input,int $timeout,array $options
  do{$out.=stream_get_contents($pipes[1]);$err.=stream_get_contents($pipes[2]);$status=proc_get_status($process);
   // The helper is the init of its own PID namespace: its end takes btrfs with it.
   if(isset($options['abort'])&&$status['running']&&($options['abort'])()){btrdNativeTerminate($process,8e9);fclose($pipes[1]);fclose($pipes[2]);@proc_close($process);btrdFail('PROCESS_ABORTED','Native work was ended for other work');}
-  if(strlen($out)+strlen($err)>16777216||hrtime(true)-$started>$timeout*1e9){
+  $maxOut=is_int($options['max_output']??null)?$options['max_output']:16777216;
+  if(strlen($out)+strlen($err)>$maxOut||hrtime(true)-$started>$timeout*1e9){
    // Native cancellation only applies to a verified session leader; runtime and probe children are terminated directly.
    // One stuck in the kernel is waited for no longer than a tenth of what the call was given: a web request has 10 s.
    $identity=null;try{$identity=btrdProcessIdentity([], $status['pid']);}catch(Throwable){}

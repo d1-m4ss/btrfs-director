@@ -175,6 +175,7 @@ function btrdCancel(array $ctx,string $jobId): array {
   if($unproven!==null)$left=trim($unproven.' '.($left??''));
   $job=btrdJobMerge($ctx,$jobId,static function(array $current)use($outcome,$errorCode,$matches,$stopped,$left,$ctx): ?array{if(in_array($current['state'],['completed','failed','cancelled'],true))return null;$current['cancel_requested']=true;$current['state']=$outcome;if(!$stopped)$current['finished_at']=null;if($errorCode!==null)$current['error']=$errorCode;if($left!==null)$current['error_message']=$left;$current['stages'][]=['name'=>'cancel','time'=>($ctx['clock'])(),'ownership_verified'=>$matches];return$current;});
   btrdArchiveReferencesRelease($ctx,$job);
+  if($stopped&&function_exists('btrdDiffNeedsTempCleanup')&&btrdDiffNeedsTempCleanup($job)){btrdDiffCleanupTempForJob($ctx,$jobId);$job=btrdJobValidate(btrdStateRead($ctx,'jobs',$jobId));}
   // The page is not kept waiting at the gate while the receiver is synced. A stop (it has a deadline) cancels
   // everything first and records afterwards.
   flock($gate,LOCK_UN);return isset($ctx['execution_deadline'])?$job:btrdUnfinishedSettle($ctx,$job);
@@ -189,5 +190,13 @@ function btrdReconcileJobs(array $ctx): array {
   $job=btrdJobMerge($ctx,$job['id'],static function(array $job)use($ctx,$unproven,$left,$copies): ?array{if($job['state']!=='running')return null;$job['state']='recovery_required';$job['error']='INTERRUPTED_EXECUTION';if($unproven!==null){$job['error']='SNAPSHOT_UNVERIFIED';$job['error_message']=$unproven;}if($left!==null){$job['error']='HOOK_APP_STOPPED';$job['error_message']=trim(($unproven??'').' '.$left);}$job['finished_at']=null;$job=btrdUnfinishedStage($ctx,$job,$copies);$job['stages'][]=['name'=>'reconciliation_required','time'=>($ctx['clock'])()];return$job;});}
   if(btrdStopRequested($ctx))break;
   $job=btrdUnfinishedLater($ctx,$job);
-  $recovered=btrdRollbackRecoverLocked($ctx,$job);if($recovered===null){$jobs[]=$job;continue;}$job=$recovered;if($job['state']==='recovery_required'&&!isset($job['recovery'])&&!btrdStopRequested($ctx))$job=btrdRecoveryCheckpoint($ctx,$job);if($job['state']==='recovery_required'&&in_array($job['type'],['balance-start','balance-resume'],true)&&!btrdStopRequested($ctx))try{btrdBalanceReleaseJob($ctx,$job);}catch(Throwable$error){error_log('BALANCE_RELEASE_FAILED '.($error instanceof BTRDException?$error->errorCode:'WORKER_ERROR'));}btrdArchiveReferencesRelease($ctx,$job);if(in_array($job['state'],['queued','recovery_required'],true))$jobs[]=$job;}if(!btrdStopRequested($ctx))btrdRetentionReconcile($ctx);return['jobs'=>$jobs];
+  $recovered=btrdRollbackRecoverLocked($ctx,$job);if($recovered===null){$jobs[]=$job;continue;}$job=$recovered;
+  if(!btrdStopRequested($ctx)&&function_exists('btrdDiffNeedsTempCleanup')&&btrdDiffNeedsTempCleanup($job)&&in_array($job['state'],['completed','failed','cancelled','recovery_required'],true)){
+   $warn=btrdDiffCleanupTempForJob($ctx,$job['id']);$job=btrdJobValidate(btrdStateRead($ctx,'jobs',$job['id']));
+   if($warn===null&&$job['state']==='recovery_required'&&($job['error']??null)==='INTERRUPTED_EXECUTION'&&empty($job['retained'])){
+    $job=btrdJobMerge($ctx,$job['id'],static function(array $c)use($ctx): ?array{if($c['state']!=='recovery_required')return null;$c['state']='failed';$c['finished_at']=$c['finished_at']??($ctx['clock'])();return$c;});
+   }
+  }
+  if($job['state']==='recovery_required'&&!isset($job['recovery'])&&!btrdStopRequested($ctx))$job=btrdRecoveryCheckpoint($ctx,$job);if($job['state']==='recovery_required'&&in_array($job['type'],['balance-start','balance-resume'],true)&&!btrdStopRequested($ctx))try{btrdBalanceReleaseJob($ctx,$job);}catch(Throwable$error){error_log('BALANCE_RELEASE_FAILED '.($error instanceof BTRDException?$error->errorCode:'WORKER_ERROR'));}btrdArchiveReferencesRelease($ctx,$job);
+  if(in_array($job['state'],['queued','recovery_required'],true))$jobs[]=$job;}if(!btrdStopRequested($ctx))btrdRetentionReconcile($ctx);return['jobs'=>$jobs];
 }

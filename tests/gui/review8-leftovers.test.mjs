@@ -98,7 +98,7 @@ test("a refused restore is said once, inside the File Manager", async (t) => {
   await nav(view.doc, "Subvolumes");
   await click(view.doc.querySelector('[data-ref-uuid="b"]'));
   await tab(view.doc, "snapshots");
-  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="c"]'), "File Manager"));
+  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="c"]'), "File Manager / Diff"));
   await flush();
   const manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   await click(manager.querySelector('input[aria-label="Select a.conf"]'));

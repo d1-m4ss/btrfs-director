@@ -31,7 +31,7 @@ async function openRestore(t, refuse) {
     if (action === "review") return { token: "t", summary: { files: 1, bytes: 1, selection: [token("app/a.conf")], conflicts: [], links: [] } };
   });
   await tab(view.doc, "snapshots");
-  await click([...view.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((n) => n.textContent === "File Manager"));
+  await click([...view.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find((n) => n.textContent === "File Manager / Diff"));
   await flush();
   view.manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   await click(view.manager.querySelector('input[aria-label="Select a.conf"]'));

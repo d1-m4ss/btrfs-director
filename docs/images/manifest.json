@@ -3,9 +3,9 @@
   "synthetic": true,
   "source": "tests/gui/gallery.fixture.mjs with the demo names of tools/capture-screenshots.mjs; no real inventories or files",
   "source_hashes": {
-    "src/frontend/BTRDWorkspace.js": "5c0dfa5145ad1a5ad9eb93b9d5d833df42e57d2c1e7137b1b2d02658805b7ece",
-    "src/frontend/BTRDWorkspace.css": "7684bf21764f76b33b0da8e11defe8b7358dd6217a9cc30e106481e68152d9a1",
-    "src/frontend/tokens.css": "cbc6fc964644a477802004210f71473b8ccd789c30757939afde77f18d611955",
+    "src/frontend/BTRDWorkspace.js": "96854f1bd9290b403139222748f149dd8d38aa0b1a2f2120a589685eda8ce6ea",
+    "src/frontend/BTRDWorkspace.css": "61d3d998085b8968c2cc676af35b0bec31fd6959c1ee614db8361fbdb5219693",
+    "src/frontend/tokens.css": "3c4499f8df2bc61241cba1c44b6cadc90bda856061acc6c0c68549a168755258",
     "src/frontend/components.css": "751e207ec0070eac25094b06da7208a3c9e2ab767b6c46a335ad3e7a9116b0f9"
   },
   "screenshots": [
@@ -15,7 +15,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "84eb111f190906a289c5fe0b9b4f8a3ffc450d30ca8ebc61bb31271c20f1d03a"
+      "sha256": "8b25667b001846e81bae308245585957c501f6e950303981836560f7d283387f"
     },
     {
       "file": "subvolumes.png",
@@ -23,7 +23,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "14251e4aeef3c60c827f8fe4edac59456f173b4c5f5cb85b2aa747a2e16a67b9"
+      "sha256": "64168314c5e41b77a5cfb2626926ba20e0f8d797044f623a6958d717c9b82fb3"
     },
     {
       "file": "snapshots.png",
@@ -31,7 +31,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "eb669c7a0c77887fcba7f73abcd9ae1aefb6bb01e6d68ea0640b2223e457c951"
+      "sha256": "d39b67c1f29a6cb9866f5f03edb563bd3d8367a4800646c154428a673dab5cc7"
     },
     {
       "file": "snapshot-policy.png",
@@ -39,7 +39,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "97f3fd161c37d7794b7d861218e2b43868039ac9c771b2322f2e6d8925e2b758"
+      "sha256": "eea42158c8c0531488c061e657c124c8b0d7234b08b7dccd49f2f68b56c995d8"
     },
     {
       "file": "replication.png",
@@ -47,7 +47,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "f68ef5f9349b249067dbc4be3b4a8474a2a6c076a9afda73c24565f3d44b2769"
+      "sha256": "058cb23fefebc28ff7ddb94ef14580fe9966dfe971d512bf662cf3ca1a9bfd05"
     },
     {
       "file": "file-manager.png",
@@ -55,7 +55,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "18838e50231f04d717145568cf6a7ad8304877acf7bee89efd82688339cd8467"
+      "sha256": "e6251f3fdad5f08a60dbd20a9ac09816d242b65c791e3d84bcaffe4e0c0a9b12"
     },
     {
       "file": "maintenance.png",
@@ -63,7 +63,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "9400c4ec268789b6fa5c859af6edd62b3ed6970dba39d2860f69cb045842a287"
+      "sha256": "d082e679ed8b6a7b68073cd635c6c7a1f146939dfa5f5615402cd1f8f415584c"
     },
     {
       "file": "quota.png",
@@ -71,7 +71,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "3f5cbd19381c862670beb62e99d24c2f13e3752e86f4d5dc0083b3999181eb7b"
+      "sha256": "d02bc245e1ccb66854c2610e6b05f0406909cd4c6c47894c8be67d13d4a85c51"
     },
     {
       "file": "jobs.png",
@@ -79,7 +79,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "51abdb2bb557893709584c897fa54325a48251134f38879e848564c5bea696ec"
+      "sha256": "5d4177f6f1f126378abaecc58775bddb132fa4f22802ff7bd0ebeed2ba332942"
     },
     {
       "file": "settings.png",
@@ -87,7 +87,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "374f6ceaef4e601d3a0b5bce2458af6ce1eb853955097628a7509ccd05c7b5df"
+      "sha256": "43a707dce95b48d2d409d9b1f2e4a23b9c55f3417a29b908477ca13be82ce029"
     },
     {
       "file": "overview-light.png",
@@ -95,7 +95,7 @@
       "theme": "white",
       "width": 1440,
       "height": 980,
-      "sha256": "8d7c580df4adcc19248551276cda15ddebc0f74c18f1fb720a6afbd339bde63c"
+      "sha256": "d3b4bba361f6e0009e80e55dc29438d8fa67e828e46d364630311de2f2d91ebb"
     },
     {
       "file": "subvolumes-light.png",
@@ -103,7 +103,7 @@
       "theme": "white",
       "width": 1440,
       "height": 980,
-      "sha256": "0d75616c5d8bd47b85308935ef7c18aaeb82337b9729b92533b3f3263cfcbacc"
+      "sha256": "6d9e7c977b3907967bb105faae1ff37539d26ef35b9dbb960cbfc82870ad9b4b"
     },
     {
       "file": "scrub-running.png",
@@ -111,7 +111,7 @@
       "theme": "black",
       "width": 1440,
       "height": 980,
-      "sha256": "fe138fa4b35d61ef708cb0458a47a2e8bde438c9827774687b1a54488bdd6d33"
+      "sha256": "efdd49b48ae7168e8a55542be524e227a6c8cc4ebe6d767f4e32a70320265c0d"
     }
   ]
 }

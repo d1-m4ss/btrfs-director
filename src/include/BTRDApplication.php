@@ -8,7 +8,7 @@ function btrdLoadContext(array $auth,string $settingsPath='/boot/config/plugins/
 }
 function btrdRegisterHandlers(array $ctx): array {
  foreach(['create','snapshot','clone','rename','delete','protect','unprotect']as$action)$ctx['handlers'][$action]=static function($context,$job)use($action){$context['active_job']=$job['id'];return $action==='snapshot'&&!empty($job['payload']['children'])?btrdSnapshotGroup($context,$job):btrdSubvolume($context,$action,$job);};
- $map=['archive'=>'btrdArchive','restore'=>'btrdRestore','rollback'=>'btrdRollback','acl'=>'btrdAcl','quota'=>'btrdQuota','properties'=>'btrdPropertyJob','defrag'=>'btrdDefrag','policy'=>'btrdPolicyExecute','replication'=>'btrdReplicate','delete-snapshots'=>'btrdDeleteSnapshots'];
+ $map=['archive'=>'btrdArchive','diff'=>'btrdDiffExecute','restore'=>'btrdRestore','rollback'=>'btrdRollback','acl'=>'btrdAcl','quota'=>'btrdQuota','properties'=>'btrdPropertyJob','defrag'=>'btrdDefrag','policy'=>'btrdPolicyExecute','replication'=>'btrdReplicate','delete-snapshots'=>'btrdDeleteSnapshots'];
  foreach($map as$type=>$handler)$ctx['handlers'][$type]=static function($context,$job)use($handler){$context['active_job']=$job['id'];if(!function_exists($handler))btrdFail('CAPABILITY_UNAVAILABLE','Handler unavailable');return$handler($context,$job);};
  foreach(BTRD_DIRECTORY_ACTIONS as$action)$ctx['handlers'][$action]=static function($context,$job){$context['active_job']=$job['id'];return btrdDirectory($context,$job);};
  foreach(['scrub-start','scrub-resume','scrub-cancel']as$action)$ctx['handlers'][$action]=static function($context,$job)use($action){$context['active_job']=$job['id'];return btrdScrub($context,$job);};

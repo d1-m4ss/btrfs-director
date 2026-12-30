@@ -847,10 +847,11 @@ static int run_capture_env(char*const argv[],char**out,size_t*length,const char*
   size_t cap=4096,n=0;
   char*buf=malloc(cap);
   if(!buf)syserr("NATIVE_FAILED");
+  size_t max_cap=(operation&&!strcmp(operation,"file-diff"))?64*1024*1024:16*1024*1024;
   for(;;){
     if(n+4096+1>cap){
       cap*=2;
-      if(cap>16*1024*1024)fail("PROCESS_LIMIT","Native output limit");
+      if(cap>max_cap)fail("PROCESS_LIMIT","Native output limit");
       char*next=realloc(buf,cap);
       if(!next)syserr("NATIVE_FAILED");
       buf=next;
@@ -1420,7 +1421,7 @@ static void ssh_query(int payload){
 }
 static bool is_fileop(const char*op){
   const char*ops[]={
-    "subvolume-create","subvolume-snapshot","file-plan","file-restore","file-manifest","manifest","mkdir-private","namespace-create","directory-plan","directory-move","directory-delete","directory-copy","directory-publish","directory-state","directory-discard","directory-cleanup","rollback-check","rollback","acl-get","acl-set","quota-state","quota",NULL
+    "subvolume-create","subvolume-snapshot","file-plan","file-restore","file-manifest","file-diff","manifest","mkdir-private","namespace-create","directory-plan","directory-move","directory-delete","directory-copy","directory-publish","directory-state","directory-discard","directory-cleanup","rollback-check","rollback","acl-get","acl-set","quota-state","quota",NULL
   }
   ;
   for(int i=0;ops[i];i++)if(!strcmp(op,ops[i]))return true;
@@ -1428,7 +1429,7 @@ static bool is_fileop(const char*op){
 }
 static bool is_readoperation(const char*op){
   const char*ops[]={
-    "identity","list","browse","readfile","property-get","compression-get","nocow-probe","space-du","subvolume-size","ssh-query","scrub-status","balance-status","diagnostics","file-plan","file-manifest","manifest","directory-plan","directory-state","rollback-check","acl-get","quota-state","device-replace-status","device-blank-check",NULL
+    "identity","list","browse","readfile","property-get","compression-get","nocow-probe","space-du","subvolume-size","ssh-query","scrub-status","balance-status","diagnostics","file-plan","file-manifest","file-diff","manifest","directory-plan","directory-state","rollback-check","acl-get","quota-state","device-replace-status","device-blank-check",NULL
   }
   ;
   for(int i=0;ops[i];i++)if(!strcmp(op,ops[i]))return true;

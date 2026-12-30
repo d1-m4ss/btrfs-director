@@ -146,7 +146,7 @@ test("off: File Manager cannot restore but can still prepare a ZIP", async () =>
     },
   });
   await pick(view, "b", "snapshots");
-  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="c"]'), "File Manager"));
+  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="c"]'), "File Manager / Diff"));
   await flush();
   const manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   await click(manager.querySelector('input[aria-label="Select a.conf"]'));

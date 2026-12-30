@@ -14,7 +14,7 @@
     "playwright": "1.62.1"
   },
   "name": "btrfs-director",
-  "version": "2026.12.29.4",
+  "version": "2026.12.30.1",
   "description": "Standalone Btrfs Director for Unraid",
   "license": "GPL-3.0-or-later"
 }

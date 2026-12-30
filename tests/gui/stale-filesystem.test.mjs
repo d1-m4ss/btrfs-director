@@ -99,7 +99,7 @@ test("health and space have their own time, the list keeps the time it was read"
 test("nothing is restored into a filesystem that could not be read", async () => {
   const view = await open();
   await pick(view, "a", "b", "snapshots");
-  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="s"]'), "File Manager"));
+  await click(button(view.doc.querySelector('tr[data-snapshot-uuid="s"]'), "File Manager / Diff"));
   await flush();
   const manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   await click(manager.querySelector('input[aria-label="Select a"]'));
@@ -138,7 +138,7 @@ test("files of a filesystem that shows the last check can be looked at, not rest
   source.dom.window.document.body.append(source.root);
   await source.app.refresh();
   await pick(source, "a", "b", "snapshots");
-  await click([...source.doc.querySelectorAll('tr[data-snapshot-uuid="s"] button')].find((node) => node.textContent === "File Manager"));
+  await click([...source.doc.querySelectorAll('tr[data-snapshot-uuid="s"] button')].find((node) => node.textContent === "File Manager / Diff"));
   await flush();
   const manager = source.doc.querySelector('[aria-label="Snapshot File Manager"]');
   await click(button(manager, "Select page"));

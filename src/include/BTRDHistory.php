@@ -26,7 +26,7 @@ function btrdJobArtifact(array $ctx,array $job): ?array {
  return['id'=>$id,'state'=>$state,'expires'=>(int)($record['expires']??0)];
 }
 function btrdHistory(array $ctx,array $query): array {
- btrdFields($query,['offset','limit','state','type','group','sort']);btrdArchiveExpire($ctx);$sort=$query['sort']??'newest';if(!in_array($sort,['newest','oldest','attention'],true))btrdFail('INVALID_INPUT','Invalid history order');$offset=$query['offset']??0;$limit=$query['limit']??50;if(!is_int($offset)||$offset<0||!is_int($limit)||$limit<1||$limit>100)btrdFail('INVALID_INPUT','Invalid history page');foreach(['state','type','group']as$key)if(isset($query[$key])&&(!is_string($query[$key])||!preg_match('/^[a-z][a-z0-9_-]{0,47}$/D',$query[$key])))btrdFail('INVALID_INPUT','Invalid history filter');$active=[];$history=[];$running=0;
+ btrdFields($query,['offset','limit','state','type','group','sort']);btrdArchiveExpire($ctx);if(function_exists('btrdDiffExpire'))btrdDiffExpire($ctx);$sort=$query['sort']??'newest';if(!in_array($sort,['newest','oldest','attention'],true))btrdFail('INVALID_INPUT','Invalid history order');$offset=$query['offset']??0;$limit=$query['limit']??50;if(!is_int($offset)||$offset<0||!is_int($limit)||$limit<1||$limit>100)btrdFail('INVALID_INPUT','Invalid history page');foreach(['state','type','group']as$key)if(isset($query[$key])&&(!is_string($query[$key])||!preg_match('/^[a-z][a-z0-9_-]{0,47}$/D',$query[$key])))btrdFail('INVALID_INPUT','Invalid history filter');$active=[];$history=[];$running=0;
  $all=btrdStateList($ctx,'jobs');foreach($all as$job){$job=btrdJobValidate($job);if(btrdJobGroup($job)==='active')++$running;if(!btrdJobSelected($job,$query))continue;if(in_array($job['state'],['queued','running','recovery_required'],true))$active[]=$job;else$history[]=$job;}
  // A queued job says what it waits for: a long job that keeps its lock, or else the job the queue is busy with.
  $held=btrdHeldJobs($ctx,$all);$busy=null;foreach($all as$job)if($job['state']==='running'&&!in_array(btrdJobKind($job),BTRD_DETACHED_JOBS,true)&&!in_array($job['type'],BTRD_CONTROL_JOBS,true))$busy??=$job;
@@ -39,10 +39,10 @@ function btrdHistory(array $ctx,array $query): array {
  usort($history,static fn($a,$b)=>($sort==='oldest'?($a['created']??0)<=>($b['created']??0):(($rank($a)<=>$rank($b))?:(($b['updated']??0)<=>($a['updated']??0))))?:strcmp($a['id'],$b['id']));$rows=array_slice($history,$offset,$limit);
  // "holds" offers Release retained only where a finished job still pins something.
  $finished=[];foreach($rows as$job)$finished[$job['id']]=$job;foreach($active as$job)if($job['state']==='recovery_required')$finished[$job['id']]=$job;$holds=btrdRetainedHolds($ctx,$finished,$damaged);
- foreach($active as&$job)if(isset($damaged[$job['id']]))$job['problem']='invalid_journal';unset($job);
+ foreach($active as&$job){if(isset($damaged[$job['id']]))$job['problem']='invalid_journal';if(($job['type']??null)==='diff'&&function_exists('btrdDiffJobMeta'))$job['diff']=btrdDiffJobMeta($ctx,$job);}unset($job);
  foreach($rows as&$job){$warning=btrdCleanupWarning($job);if($warning!==null)$job['cleanup_warning']=$warning;}unset($job);
  foreach($rows as&$job){$job['holds']=count($holds[$job['id']]??[]);if(isset($damaged[$job['id']]))$job['problem']='invalid_journal';}unset($job);
- foreach($rows as&$job){$artifact=btrdJobArtifact($ctx,$job);if($artifact!==null)$job['artifact']=$artifact;}unset($job);
+ foreach($rows as&$job){$artifact=btrdJobArtifact($ctx,$job);if($artifact!==null)$job['artifact']=$artifact;if(($job['type']??null)==='diff'&&function_exists('btrdDiffJobMeta'))$job['diff']=btrdDiffJobMeta($ctx,$job);}unset($job);
  return['policy'=>btrdJobPreferences($ctx),'active'=>$active,'running'=>$running,'operation'=>$operation,'total'=>count($history),'offset'=>$offset,'limit'=>$limit,'jobs'=>$rows];
 }
 /**
@@ -199,6 +199,7 @@ function btrdHistoryRemove(array $ctx,array $jobs,array $chosen): int {
    foreach($chunk as$id=>$revision){$gate=btrdOpenPrivate($runtime.'/.transition-'.hash('sha256',(string)$id));if(!flock($gate,LOCK_EX)){fclose($gate);btrdFail('STATE_UNAVAILABLE','Job transition gate failed');}$gates[]=$gate;}
    foreach($chunk as$id=>$revision)if(isset($references[$id]))btrdArchiveReferencesRelease($ctx,$jobs[$id]);
    $removed=btrdStateDeleteMany($ctx,'jobs',$chunk);$deleted+=count($removed);
+   if(function_exists('btrdDiffCacheDelete'))foreach($removed as$id)if(($jobs[$id]['type']??null)==='diff')btrdDiffCacheDelete($ctx,$id);
    $dispatches=[];foreach(btrdStateReadMany($ctx,'dispatches',$removed)as$id=>$dispatch)if($dispatch!==null)$dispatches[$id]=$dispatch['revision'];btrdStateDeleteMany($ctx,'dispatches',$dispatches);
    // A journal saved from a removed private folder lives as long as the record of its job.
    $journals=[];foreach(btrdStateReadMany($ctx,'mutation-cleanup',$removed)as$id=>$journal)if($journal!==null)$journals[$id]=$journal['revision'];btrdStateDeleteMany($ctx,'mutation-cleanup',$journals);

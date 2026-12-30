@@ -25,7 +25,7 @@ function btrdDispatchAwait(callable $running,?int $seconds,?callable $released=n
  * These can take hours: copies, and a folder that is walked or removed file by file. Snapshots go on beside them, as
  * btrfs takes one at any moment; everything else on their filesystems waits.
  */
-const BTRD_TRANSFER_JOBS=['replication','restore','convertdirectory','resumeconversion','archive','movedirectory','deletedirectory','acl-recursive'];
+const BTRD_TRANSFER_JOBS=['replication','restore','convertdirectory','resumeconversion','archive','diff','movedirectory','deletedirectory','acl-recursive'];
 /**
  * What the lock rules see of a job. A recursive permission change walks a whole tree and runs as a folder deletion
  * does; the single one changes one object and stays in the common queue.
@@ -87,12 +87,13 @@ function btrdHeldJobs(array $ctx,array $jobs): array {
  $devices=[];$locked=['maintenance'=>[],'transfer'=>[]];foreach($active as$job){$classes=match(btrdLockMode(btrdJobKind($job))){'transfer'=>['transfer'],'start'=>['maintenance'],default=>['maintenance','transfer']};foreach($fsids($job)as$fsid=>$unused){foreach($classes as$class)$locked[$class][$fsid]??=$job;if(in_array($job['type'],BTRD_DEVICE_JOBS,true))$devices[$fsid]??=$job;}}
  $waiting=[];if($active)foreach($jobs as$job){if($job['state']!=='queued'||in_array($job['type'],BTRD_CONTROL_JOBS,true))continue;$on=$fsids($job);$held=array_intersect_key($devices,$on);
   foreach(match(btrdLockMode(btrdJobKind($job))){'snapshot'=>[],null,'transfer'=>['transfer'],default=>['maintenance','transfer']}as$class)$held+=array_intersect_key($locked[$class],$on);
+  if($job['type']==='diff'){foreach($active as$runningJob)if(in_array($runningJob['type']??'',['balance-start','balance-resume'],true)&&array_intersect_key($fsids($runningJob),$on)){$held['balance']=$runningJob;break;}}
   if($held)$waiting[$job['id']]=reset($held);}
  return$waiting;
 }
 /** A job as a person names it, with where it works: "the balance of /mnt/pool". */
 function btrdJobSubject(array $job): string {
- $kind=['balance-start'=>'balance','balance-resume'=>'balance','scrub-start'=>'scrub','scrub-resume'=>'scrub','defrag'=>'defragment','device-add'=>'device addition','device-remove'=>'device removal','device-replace'=>'device replacement','device-resize'=>'device resize','replication'=>'replication','restore'=>'file restore','convertdirectory'=>'folder conversion','resumeconversion'=>'folder conversion','archive'=>'ZIP download','movedirectory'=>'folder move','deletedirectory'=>'folder deletion','acl-recursive'=>'recursive permission change'][btrdJobKind($job)]??str_replace('-',' ',$job['type']).' job';
+ $kind=['balance-start'=>'balance','balance-resume'=>'balance','scrub-start'=>'scrub','scrub-resume'=>'scrub','defrag'=>'defragment','device-add'=>'device addition','device-remove'=>'device removal','device-replace'=>'device replacement','device-resize'=>'device resize','replication'=>'replication','restore'=>'file restore','convertdirectory'=>'folder conversion','resumeconversion'=>'folder conversion','archive'=>'ZIP download','diff'=>'snapshot diff','movedirectory'=>'folder move','deletedirectory'=>'folder deletion','acl-recursive'=>'recursive permission change'][btrdJobKind($job)]??str_replace('-',' ',$job['type']).' job';
  $ref=$job['scope']['objects'][0]??$job['scope']['targets'][0]??[];$mount=$ref['mount_identity']['root_token']??null;
  if(!is_string($mount))return'the '.$kind;
  $path=(string)base64_decode(strtr($mount,'-_','+/'));if(!isset($ref['kind'])&&isset($ref['path_token']))$path=rtrim($path,'/').'/'.btrdPathTokenDecode($ref['path_token']);
@@ -138,6 +139,10 @@ function btrdDefragGuard(array $ctx,string $action,array $scope,array $payload):
 /** A long job was not waited for: what stayed queued behind it starts when it ends. */
 function btrdWorkerAfter(array $ctx,array $job): void {
  if(in_array($job['type'],BTRD_ANNOUNCED_JOBS,true))btrdAnnounceQuietly($ctx);
+ if(($job['type']??null)==='diff'&&($job['state']??null)==='completed'&&function_exists('btrdDiffMaybeNotify')){
+  $elapsed=(float)max(0,(int)($job['finished_at']??0)-(int)($job['started_at']??0));
+  try{btrdDiffMaybeNotify($ctx,$job,$elapsed);}catch(Throwable){error_log('BTRD_DIFF_NOTIFY_FAILED');}
+ }
  if(in_array(btrdJobKind($job),BTRD_DETACHED_JOBS,true))btrdDrainLeftovers($ctx);
 }
 /** A worker still alive after its dispatcher stopped waiting is not an interrupted dispatch. */

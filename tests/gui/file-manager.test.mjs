@@ -29,7 +29,7 @@ async function open(state = "completed") {
   await nav(view.doc, "Subvolumes");
   await click(view.doc.querySelector('[data-ref-uuid="b"]'));
   await tab(view.doc, "snapshots");
-  await click(button(view.doc, "File Manager", 'tr[data-snapshot-uuid="c"] '));
+  await click(button(view.doc, "File Manager / Diff", 'tr[data-snapshot-uuid="c"] '));
   view.manager = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
   assert.ok(view.manager);
   return view;

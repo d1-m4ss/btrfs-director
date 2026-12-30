@@ -27,7 +27,7 @@ async function openManager(handler, media = "hdd", refresh = undefined) {
   await click(view.doc.querySelector('[data-ref-uuid="b"]'));
   await tab(view.doc, "snapshots");
   const fileManager = [...view.doc.querySelectorAll('tr[data-snapshot-uuid="c"] button')].find(
-    (node) => node.textContent.trim() === "File Manager",
+    (node) => node.textContent.trim() === "File Manager / Diff",
   );
   assert.ok(fileManager, "File Manager row action");
   await click(fileManager);

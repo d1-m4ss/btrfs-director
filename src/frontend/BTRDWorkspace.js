@@ -157,6 +157,8 @@
     JOB_STATE: "The job is no longer in a state that allows this.",
     JOB_ACTIVE: "This job is still queued or running.",
     JOB_PINNED: "This record is needed by scrub or balance control.",
+    DELETE_FAILED: "The temporary snapshot or staging directory could not be removed.",
+    STAGING_NOT_EMPTY: "The staging folder still holds an unexpected entry and was left intact.",
     LOCK_ORDER: "Another operation is using this item. Try again when it finishes.",
     DEFRAG_FAILED: "Some files were not rewritten.",
     DEFRAG_METADATA_UNKNOWN: "Stopped: the room left for metadata could not be read.",
@@ -934,7 +936,7 @@
     // The reads of src/backend/BTRDApi.php. Every other action changes something.
     const READ_ACTIONS = new Set([
       "overview", "maintenance_schedules", "maintenance_plans", "inventory", "refresh", "jobs", "definitions",
-      "definition_inspect", "retention_plan", "external", "files", "property_read", "nocow_probe",
+      "definition_inspect", "retention_plan", "external", "files", "diff_info", "diff_page", "property_read", "nocow_probe",
       "balance_status", "diagnostics", "credentials", "quota_state", "directories", "preferences",
       "preferences_preview", "replication_preview", "hooks", "btrbk_preflight",
       "compression_probe", "usage", "space_du", "device_options", "diagnostics_bundle",
@@ -4923,7 +4925,7 @@
         ["overview", "Overview", "overview"],
         ["properties", "Properties", "code"],
         ["snapshots", "Snapshots", "snapshot"],
-        ["files", "File Manager", "files"],
+        ["files", "File Manager / Diff", "files"],
         ["actions", "Actions", "actions"],
       ];
       if (unread || (isFilesystem(object) && tab === "properties"))
@@ -6168,10 +6170,10 @@
     }
     function renderFilesTab(host, object, fs) {
       host.append(
-        el("h3", "Snapshot File Manager"),
+        el("h3", "Snapshot File Manager / Diff"),
         el(
           "p",
-          "Choose a snapshot to browse files, prepare a ZIP or review a restore.",
+          "Choose a snapshot to browse files, compare changes, prepare a ZIP or review a restore.",
           "btrd-muted",
         ),
       );
@@ -6191,7 +6193,7 @@
         select.value = object.ref.uuid;
       label.append(el("span", "Snapshot"), select);
       const open = button(
-        "Open File Manager",
+        "Open File Manager / Diff",
         () => {
           const snap = choices.find((s) => s.ref.uuid === select.value);
           if (snap) openFileManager(snap);
@@ -8276,7 +8278,7 @@ for (const snapshot of visible) {
         const actionsCell = el("td");
         actionsCell.dataset.label = "Actions";
         const fmButton = button(
-          "File Manager",
+          "File Manager / Diff",
           () => openFileManager(snapshot),
           { "data-file-manager": snapshot.name || "" },
         );
@@ -9810,7 +9812,32 @@ for (const snapshot of visible) {
       }
       chooseTab("files");
     }
-    function openFileManager(snapshot) {
+    function openDiffJob(job) {
+      if (!job) return;
+      const fromMeta = job.payload?.from_meta || null;
+      const fromRef = job.payload?.from_ref || fromMeta?.ref || (job.scope?.objects || [])[0] || null;
+      if (!fromRef) return;
+      let snap = null;
+      for (const fs of inventory?.filesystems || []) {
+        for (const obj of fs.subvolumes || []) {
+          if (obj.ref?.uuid === fromRef.uuid) {
+            snap = obj;
+            break;
+          }
+        }
+        if (snap) break;
+      }
+      if (!snap) {
+        snap = {
+          name: fromMeta?.name || decodePathToken(fromRef.path_token || ""),
+          ro: true,
+          ref: fromRef,
+          otime_sec: fromMeta?.otime || null,
+        };
+      }
+      openFileManager(snap, job);
+    }
+    function openFileManager(snapshot, initialDiffJob = null) {
       const opener = doc.activeElement;
       if (!snapshot || fm) {
         if (fm) fm.dispose();
@@ -9843,7 +9870,26 @@ for (const snapshot of visible) {
         restoreOpen = false,
         restoreBusy = false,
         restoreGeneration = 0,
+        formDiffMode = false,
         pendingRestore = null;
+      let diffOn = Boolean(initialDiffJob),
+        diffShowing = false,
+        diffInfo = null,
+        diffJob = initialDiffJob || null,
+        diffPage = null,
+        diffPath = "",
+        diffView = "folders",
+        diffKinds = new Set(["added", "modified", "deleted", "renamed", "attributes"]),
+        diffFilter = "",
+        diffOffset = 0,
+        diffBusy = false,
+        diffStaleLive = false,
+        diffWarning = "",
+        diffReadyPending = false,
+        diffGeneration = 0,
+        diffElapsedTimer = null,
+        diffFilterTimer = null;
+      const diffSelected = new Map();
       const chosen = new Map(),
         trackedJobs = new Map(),
         downloading = new Set();
@@ -9856,22 +9902,203 @@ for (const snapshot of visible) {
       const header = el("header", undefined, { class: "btrd-explorer-header" });
       const headingWrap = el("div");
       const heading = el("h3");
-      heading.append(svgIcon("snapshot"), el("span", "Snapshot File Manager"));
+      heading.append(svgIcon("snapshot"), el("span", "Snapshot File Manager / Diff"));
       const identityNode = el("p", identity, "btrd-muted");
       identityNode.title = identity;
       const notice = el(
         "p",
-        "Read-only snapshot · Select files to download or restore.",
+        diffOn
+          ? "Read-only comparison · Nothing is changed until you restore."
+          : "Read-only snapshot · Select files to download or restore.",
         "btrd-muted",
       );
       headingWrap.append(heading, identityNode, notice);
+      const diffToggle = el("button", undefined, {
+        type: "button",
+        class: "btrd-diff-toggle",
+        "data-diff-toggle": "",
+        "aria-pressed": String(diffOn),
+      });
+      const diffPill = el("span", undefined, {
+        class: "btrd-diff-toggle-pill",
+        "aria-hidden": "true",
+      });
+      const diffToggleText = el("span", diffOn ? "Diff: On" : "Diff: Off");
+      diffToggle.append(diffPill, diffToggleText);
       const closeButton = button(
         [svgIcon("close"), el("span", "Close")],
         () => close(),
         { class: "btrd-explorer-close" },
       );
-      header.append(headingWrap, closeButton);
+      const headerActions = el("div", undefined, {
+        class: "btrd-explorer-header-actions",
+      });
+      headerActions.append(diffToggle, closeButton);
+      header.append(headingWrap, headerActions);
       host.append(header);
+      // Unified Diff inline controls (hidden while Diff: Off)
+      const diffBar = el("div", undefined, { class: "btrd-diff-bar" });
+      diffBar.hidden = true;
+      const diffSelectLabel = el("label");
+      diffSelectLabel.append(el("span", "Compare with"));
+      const diffSelect = el("select", undefined, { "aria-label": "Compare with" });
+      diffSelectLabel.append(diffSelect);
+      const diffHint = el("span", "", "btrd-diff-hint");
+      const diffCompareBtn = button("Compare", () => startDiff(false, ""), {
+        class: "btrd-primary",
+        "data-diff-compare": "",
+      });
+      diffCompareBtn.disabled = true;
+      const diffSummaryRight = el("span", "", "btrd-diff-summary-right");
+      diffBar.append(diffSelectLabel, diffHint, diffCompareBtn, diffSummaryRight);
+      const diffRunningBar = el("div", undefined, {
+        class: "btrd-diff-running",
+        role: "status",
+      });
+      diffRunningBar.hidden = true;
+      const diffBanner = el("div", undefined, { class: "btrd-diff-banner" });
+      diffBanner.hidden = true;
+      const diffDirection = el("div", undefined, { class: "btrd-diff-direction" });
+      diffDirection.hidden = true;
+      const diffNavRow = el("div", undefined, { class: "btrd-diff-navrow" });
+      diffNavRow.hidden = true;
+      const diffCrumbs = el("nav", undefined, {
+        class: "btrd-explorer-path",
+        "aria-label": "Diff path",
+      });
+      const diffSeg = el("div", undefined, {
+        class: "btrd-diff-seg",
+        role: "group",
+        "aria-label": "Diff view mode",
+      });
+      const segFolders = button(
+        "Folders",
+        () => {
+          if (diffView === "folders") return;
+          diffView = "folders";
+          diffOffset = 0;
+          loadDiffPage();
+        },
+        { "aria-pressed": "true" },
+      );
+      const segFlat = button(
+        "All changes",
+        () => {
+          if (diffView === "flat") return;
+          diffView = "flat";
+          diffOffset = 0;
+          loadDiffPage();
+        },
+        { "aria-pressed": "false" },
+      );
+      diffSeg.append(segFolders, segFlat);
+      diffNavRow.append(diffCrumbs, diffSeg);
+      const diffToolbar = el("div", undefined, { class: "btrd-diff-toolbar" });
+      diffToolbar.hidden = true;
+      const diffKindsWrap = el("div", undefined, {
+        class: "btrd-diff-kinds",
+        role: "group",
+        "aria-label": "Filter by change kind",
+      });
+      const diffKindButtons = new Map();
+      for (const [k, label] of [
+        ["added", "Added"],
+        ["modified", "Modified"],
+        ["deleted", "Deleted"],
+        ["renamed", "Renamed"],
+        ["attributes", "Attributes only"],
+      ]) {
+        const countSpan = el("span", "0", "btrd-diff-kind-n");
+        const b = button([el("span", label), countSpan], () => {
+          if (diffKinds.has(k)) diffKinds.delete(k);
+          else diffKinds.add(k);
+          b.setAttribute("aria-pressed", String(diffKinds.has(k)));
+          diffOffset = 0;
+          loadDiffPage();
+        }, {
+          class: "btrd-diff-kind",
+          "data-kind": k,
+          "aria-pressed": "true",
+        });
+        diffKindButtons.set(k, { button: b, count: countSpan });
+        diffKindsWrap.append(b);
+      }
+      const diffSearch = el("input", undefined, {
+        type: "search",
+        placeholder: "Filter names…",
+        "aria-label": "Filter diff names",
+        autocomplete: "off",
+      });
+      diffToolbar.append(diffKindsWrap, diffSearch);
+      const diffControls = el("div", undefined, { class: "btrd-diff-controls" });
+      diffControls.hidden = true;
+      const diffSelBar = el("div", undefined, { class: "btrd-diff-selection" });
+      const diffSelAll = button(
+        [svgIcon("check"), el("span", "Select all on this page")],
+        () => {
+          for (const row of diffPage?.entries || []) {
+            if (!row.is_nav_folder && isDiffRowRestorable(row) && row.available !== false)
+              diffSelected.set(row.path_token || row.path, row);
+          }
+          syncDiffSelection();
+        },
+        { "aria-label": "Select all diff entries on this page" },
+      );
+      const diffSelClear = button(
+        [svgIcon("clear"), el("span", "Clear selection")],
+        () => {
+          diffSelected.clear();
+          syncDiffSelection();
+        },
+        { "aria-label": "Clear diff selection" },
+      );
+      const diffSelCount = el("span", "0 selected", "btrd-muted btrd-mono");
+      diffSelBar.append(diffSelAll, diffSelClear, diffSelCount);
+      const diffPagBar = el("div", undefined, { class: "btrd-diff-pagination" });
+      const diffPrev = button(
+        [svgIcon("chevron-left"), el("span", "Previous")],
+        () => {
+          diffOffset = Math.max(0, diffOffset - 200);
+          loadDiffPage();
+        },
+        { "aria-label": "Previous diff page" },
+      );
+      const diffPageCount = el("span", "", "btrd-muted");
+      const diffNext = button(
+        [svgIcon("chevron-right"), el("span", "Next")],
+        () => {
+          diffOffset += 200;
+          loadDiffPage();
+        },
+        { "aria-label": "Next diff page" },
+      );
+      diffPagBar.append(diffPrev, diffPageCount, diffNext);
+      const diffBulkBar = el("div", undefined, {
+        class: "btrd-diff-bulk btrd-buttons",
+      });
+      const diffBulkRestore = button(
+        [svgIcon("restore"), el("span", "Restore…")],
+        () => openDiffRestore([...diffSelected.values()]),
+        { "aria-label": "Restore selected changes" },
+      );
+      const diffBulkZip = button(
+        [svgIcon("archive"), el("span", "Download ZIP")],
+        () => queueDiffArchive([...diffSelected.values()]),
+        { "aria-label": "Download selected diff files as ZIP" },
+      );
+      diffBulkBar.append(diffBulkRestore, diffBulkZip);
+      diffControls.append(diffSelBar, diffPagBar, diffBulkBar);
+      const diffWrap = el("div", undefined, { class: "btrd-diff-list" });
+      diffWrap.hidden = true;
+      host.append(
+        diffBar,
+        diffRunningBar,
+        diffBanner,
+        diffDirection,
+        diffNavRow,
+        diffToolbar,
+        diffControls,
+      );
       const crumbs = el("nav", undefined, {
         class: "btrd-explorer-path",
         "aria-label": "Snapshot path",
@@ -10104,7 +10331,7 @@ for (const snapshot of visible) {
         "aria-label": "Selected paths",
       });
       selectionReview.hidden = true;
-      content.append(restoreHost, selectionReview, wrap);
+      content.append(restoreHost, selectionReview, wrap, diffWrap);
       host.append(content);
       host.append(
         el(
@@ -10130,6 +10357,7 @@ for (const snapshot of visible) {
             : "btrd-explorer-status";
         statusBox.textContent = (error ? "⚠ " : success ? "✓ " : "") + text;
         statusBox.setAttribute("role", error ? "alert" : "status");
+        statusBox.hidden = restoreOpen;
       }
       function showSleepPanel() {
         const hdd = Boolean(fs && fs.media === "hdd");
@@ -10230,6 +10458,7 @@ for (const snapshot of visible) {
         ["file", "directory", "symlink"].includes(entry.type);
       function syncAvailability() {
         const usable = ready && available;
+        const formUsable = (formDiffMode || ready) && available;
         selectPage.disabled = !usable || !entries.some(selectable);
         clearSelection.disabled = !chosen.size || formBusy;
         selectedCounter.disabled = !chosen.size || formBusy || restoreOpen;
@@ -10249,17 +10478,17 @@ for (const snapshot of visible) {
           !chosen.size || formBusy || !usable || restoreOpen || streamBusy;
         for (const control of restoreHost.querySelectorAll("button,input,select"))
           if (control.dataset.keep !== "1")
-            control.disabled = !usable || formBusy || restoreBusy;
+            control.disabled = !formUsable || formBusy || restoreBusy;
         const restoreForm = restoreHost._form;
         if (restoreForm && restoreForm.startButton)
           restoreForm.startButton.disabled =
-            !usable ||
+            !formUsable ||
             formBusy ||
             restoreBusy ||
             !restoreForm.confirmBox ||
             !restoreForm.confirmBox.checked;
         if (restoreForm && restoreForm.confirmBox)
-          restoreForm.confirmBox.disabled = !usable || formBusy || restoreBusy;
+          restoreForm.confirmBox.disabled = !formUsable || formBusy || restoreBusy;
         for (const tr of tbody.querySelectorAll("tr[data-entry]")) {
           const token = tr.dataset.entry;
           for (const control of tr.querySelectorAll("input,button")) {
@@ -10269,6 +10498,7 @@ for (const snapshot of visible) {
             else control.disabled = !usable || formBusy || downloading.has(token);
           }
         }
+        syncDiffSelection();
       }
       function syncSelection() {
         for (const check of tbody.querySelectorAll("input[type=checkbox]"))
@@ -10805,10 +11035,13 @@ for (const snapshot of visible) {
       }
       function schedulePoll() {
         if (disposed || jobTimer) return;
-        const active = [...trackedJobs.values()].some((job) =>
+        const activeTracked = [...trackedJobs.values()].some((job) =>
           ["queued", "running"].includes(job.state),
         );
-        if (!active) return;
+        const activeDiff = Boolean(
+          diffJob && ["queued", "running"].includes(diffJob.state),
+        );
+        if (!activeTracked && !activeDiff) return;
         jobTimer = setTimeout(async () => {
           jobTimer = null;
           if (disposed) return;
@@ -10820,8 +11053,48 @@ for (const snapshot of visible) {
                   ...((result && result.active) || []),
                   ...((result && result.jobs) || []),
                 ];
-            for (const job of rows)
-              if (trackedJobs.has(job.id)) trackedJobs.set(job.id, job);
+            for (const job of rows) {
+              if (trackedJobs.has(job.id)) {
+                const prev = trackedJobs.get(job.id);
+                trackedJobs.set(job.id, job);
+                if (
+                  job.type === "restore" &&
+                  job.state === "completed" &&
+                  prev?.state !== "completed" &&
+                  diffJob?.payload?.is_live
+                ) {
+                  diffStaleLive = true;
+                  renderDiffBanner();
+                }
+              }
+              if (diffJob && job.id === diffJob.id) {
+                const prevState = diffJob.state;
+                diffJob = job;
+                if (prevState !== job.state) {
+                  if (job.state !== "queued") diffWarning = "";
+                  if (job.state === "completed") {
+                    stopDiffElapsedTimer();
+                    if (restoreOpen) {
+                      diffReadyPending = true;
+                      renderDiffRunning();
+                    } else {
+                      diffReadyPending = false;
+                      diffShowing = true;
+                      diffOffset = 0;
+                      diffPath = job.payload?.prefix || "";
+                      diffSelected.clear();
+                      loadDiffPage();
+                    }
+                  } else if (["failed", "cancelled", "recovery_required"].includes(job.state)) {
+                    stopDiffElapsedTimer();
+                    renderDiffRunning();
+                    renderDiffBanner();
+                  } else renderDiffRunning();
+                } else if (["queued", "running"].includes(job.state)) {
+                  renderDiffRunning();
+                }
+              }
+            }
             renderJobs();
           } catch {}
           if (!disposed) schedulePoll();
@@ -10879,32 +11152,125 @@ for (const snapshot of visible) {
         restoreGeneration++;
         pendingRestore = null;
         restoreOpen = false;
+        formDiffMode = false;
         restoreHost.hidden = true;
         restoreHost.replaceChildren();
-        bar.hidden = false;
-        controls.hidden = false;
-        wrap.hidden = false;
-        statusBox.hidden = false;
+        syncDiffVisibility();
         syncAvailability();
-        if (restoreFiles && restoreFiles.isConnected)
+        if (diffShowing && diffToggle.isConnected)
+          diffToggle.focus({ preventScroll: true });
+        else if (restoreFiles && restoreFiles.isConnected)
           restoreFiles.focus({ preventScroll: true });
       }
-      function openRestoreForm() {
-        if (!chosen.size || formBusy || !ready || !available || restoreOpen) return;
+      function openRestoreForm(override = null) {
+        const diffMode = Boolean(override && override.diffItems);
+        if (!diffMode && (!chosen.size || formBusy || !ready || !available || restoreOpen)) return;
+        if (diffMode) {
+          if (formBusy || !available || restoreOpen) return;
+          if (gated("restore")) {
+            status(CODE_TEXT.DESTRUCTIVE_MODE_OFF, true);
+            return;
+          }
+          const items = override.diffItems;
+          if (!diffJob?.payload?.is_live && items.some((i) => i.kind === "added") && items.some((i) => i.kind === "deleted")) {
+            status("Added items exist only in Newer (To) and Deleted items exist only in Older (From). Restore them separately.", true);
+            return;
+          }
+        }
         closeSelection();
         restoreOpen = true;
+        formDiffMode = diffMode;
         pendingRestore = null;
         restoreGeneration++;
-        bar.hidden = true;
-        controls.hidden = true;
-        wrap.hidden = true;
-        statusBox.hidden = true;
+        syncDiffVisibility();
         restoreHost.hidden = false;
         restoreHost.replaceChildren();
         const title = el("h4", "Restore selected files");
+        restoreHost.append(title);
         const grid = el("div", undefined, {
           class: "btrd-explorer-restore-fields",
         });
+        let versionSelect = null;
+        let diffSourceRef = snapshot.ref;
+        let diffResolveSelection = null;
+        if (diffMode) {
+          const items = override.diffItems;
+          const single = items.length === 1 ? items[0] : null;
+          const isLive = Boolean(diffJob?.payload?.is_live);
+          const fromRef = diffJob?.payload?.from_ref || snapshot.ref;
+          const toRef = diffJob?.payload?.to_ref || null;
+          const fromMeta = diffJob?.payload?.from_meta || { name: snapshot.name };
+          const toMeta = diffJob?.payload?.to_meta || null;
+          const fromLabel = "Older (From): " + diffSideLabel(fromMeta);
+          const toLabel = isLive ? "Current data" : "Newer (To): " + diffSideLabel(toMeta);
+          const hasAdded = items.some((i) => i.kind === "added");
+          const allDeleted = items.every((i) => i.kind === "deleted");
+          const pickToDefault = hasAdded && !isLive && Boolean(toRef);
+          diffSourceRef = pickToDefault ? toRef : fromRef;
+          const ctxBox = el("p", "", "btrd-muted");
+          if (single) {
+            ctxBox.textContent =
+              "Selected: " +
+              single.path +
+              " (" +
+              single.kind +
+              (single.old_path ? " ← " + single.old_path : "") +
+              ")";
+            if ((single.kind === "modified" || single.kind === "renamed" || single.kind === "attributes") && !isLive && toRef) {
+              const vLabel = el("label");
+              vLabel.append(el("span", "Version"));
+              versionSelect = el("select", undefined, { "aria-label": "Version" });
+              versionSelect.append(
+                el(
+                  "option",
+                  fromLabel + (single.kind === "renamed" && single.old_path ? " · Old path (" + single.old_path + ")" : ""),
+                  { value: "from" },
+                ),
+                el(
+                  "option",
+                  toLabel + (single.kind === "renamed" ? " · New path (" + single.path + ")" : ""),
+                  { value: "to" },
+                ),
+              );
+              vLabel.append(versionSelect);
+              versionSelect.addEventListener("change", () => {
+                restoreGeneration++;
+                pendingRestore = null;
+                reviewPanel.replaceChildren();
+                formError.textContent = "";
+              });
+              restoreHost.append(vLabel);
+            } else {
+              restoreHost.append(
+                el(
+                  "p",
+                  "Version: " + (pickToDefault ? toLabel : fromLabel) + (allDeleted ? " (only available side)" : ""),
+                  "btrd-muted",
+                ),
+              );
+            }
+          } else {
+            const byKind = {};
+            for (const i of items) byKind[i.kind] = (byKind[i.kind] || 0) + 1;
+            const summaryParts = Object.entries(byKind).map(([k, n]) => n + " " + k);
+            ctxBox.textContent =
+              "Selection: " +
+              items.length +
+              " items (" +
+              summaryParts.join(" · ") +
+              ") · Source: " +
+              (pickToDefault ? toLabel : fromLabel);
+          }
+          restoreHost.append(ctxBox);
+          diffResolveSelection = () => {
+            const pickTo = versionSelect ? versionSelect.value === "to" : pickToDefault;
+            const useRef = pickTo && toRef ? toRef : fromRef;
+            const tokens = items.map((i) =>
+              !pickTo && i.kind === "renamed" && i.old_path_token ? i.old_path_token : i.path_token,
+            );
+            return { ref: useRef, path_tokens: tokens };
+          };
+        }
         const destLabel = el("label");
         destLabel.append(el("span", "Destination"));
         const destSelect = el("select", undefined, { "aria-label": "Destination" });
@@ -10937,6 +11303,7 @@ for (const snapshot of visible) {
         const modeSelect = el("select", undefined, { "aria-label": "Restore mode" });
         for (const [value, label] of [
           ["new-only", "New folder (recommended)"],
+          ["copy-beside", "Copy next to current item"],
           ["overwrite", "Overwrite with retained original snapshot"],
         ])
           modeSelect.append(el("option", label, { value }));
@@ -10949,10 +11316,14 @@ for (const snapshot of visible) {
         });
         nameInput.value = "restored-" + new Date().toISOString().slice(0, 10);
         nameLabel.append(nameInput);
+        if (diffMode && override.diffItems.every((i) => i.kind === "deleted")) {
+          modeSelect.value = "overwrite";
+          nameLabel.hidden = true;
+        }
         grid.append(destLabel, modeLabel, nameLabel);
         const hint = el(
           "p",
-          "A new folder keeps existing files untouched; overwrite keeps the original snapshot for recovery. Selected folders include their contents; nested subvolumes are excluded.",
+          "New folder keeps existing files untouched; copy next to current creates a .restore copy without overwriting; overwrite keeps the original snapshot for recovery. Selected folders include their contents; nested subvolumes are excluded.",
           "btrd-muted",
         );
         const actions = el("div", undefined, { class: "btrd-buttons" });
@@ -10969,7 +11340,7 @@ for (const snapshot of visible) {
         });
         actions.append(reviewBtn, closeBtn);
         modeSelect.addEventListener("change", () => {
-          nameLabel.hidden = modeSelect.value === "overwrite";
+          nameLabel.hidden = modeSelect.value !== "new-only";
           restoreGeneration++;
           pendingRestore = null;
           reviewPanel.replaceChildren();
@@ -10987,7 +11358,7 @@ for (const snapshot of visible) {
           reviewPanel.replaceChildren();
           formError.textContent = "";
         });
-        restoreHost.append(title, grid, hint, actions, formError, reviewPanel);
+        restoreHost.append(grid, hint, actions, formError, reviewPanel);
         destSelect.focus({ preventScroll: true });
         restoreHost._form = {
           destSelect,
@@ -10997,6 +11368,9 @@ for (const snapshot of visible) {
           closeBtn,
           reviewPanel,
           error: formError,
+          diffMode,
+          diffResolveSelection,
+          diffSourceRef,
         };
         syncAvailability();
       }
@@ -11007,8 +11381,8 @@ for (const snapshot of visible) {
         return text === raw ? raw + " Review again before retrying." : text;
       }
       async function submitRestore() {
-        if (restoreBusy || !ready || !available || !restoreHost._form) return;
         const form = restoreHost._form;
+        if (restoreBusy || !available || !form || (!form.diffMode && !ready)) return;
         form.error.textContent = "";
         // It may have failed after the form was opened.
         const held = viewOnly(snapshot.ref.fsid);
@@ -11035,15 +11409,20 @@ for (const snapshot of visible) {
         formBusy = true;
         syncAvailability();
         try {
+          const sel = form.diffMode && form.diffResolveSelection
+            ? form.diffResolveSelection()
+            : { ref: snapshot.ref, path_tokens: [...chosen.keys()] };
           const payload = {
             action: "restore",
-            ref: snapshot.ref,
-            selection: { ref: snapshot.ref, path_tokens: [...chosen.keys()] },
+            ref: sel.ref,
+            selection: sel,
             destination,
             mode: form.modeSelect.value,
           };
           if (payload.mode === "new-only") payload.name = form.nameInput.value;
-          const files = [...chosen.values()];
+          const files = form.diffMode
+            ? sel.path_tokens.map((t) => ({ name: decodePathToken(t) }))
+            : [...chosen.values()];
           const reviewed = await perform("review", payload);
           if (disposed || mine !== restoreGeneration) return;
           pendingRestore = {
@@ -11153,6 +11532,8 @@ for (const snapshot of visible) {
         );
         if (payload.mode === "overwrite")
           panel.append(el("p", "Restore mode: Overwrite with retained original snapshot"));
+        if (payload.mode === "copy-beside")
+          panel.append(el("p", "Restore mode: Copy next to current item (.restore)"));
         if (payload.mode === "new-only")
           panel.append(el("p", "New folder name: " + (payload.name || "")));
         panel.append(el("strong", "Selected paths"));
@@ -11257,7 +11638,9 @@ for (const snapshot of visible) {
               if (disposed) return;
               closeRestore();
               chosen.clear();
+              diffSelected.clear();
               syncSelection();
+              syncDiffSelection();
               if (result && result.job) trackJob(result.job);
               status("Restore queued. Track progress above or in Jobs.");
             } catch (error) {
@@ -11286,6 +11669,842 @@ for (const snapshot of visible) {
         form.reviewPanel.replaceChildren(panel);
         syncAvailability();
       }
+      // ---------- Unified Snapshot Diff controller inside File Manager / Diff ----------
+      function diffSideLabel(meta) {
+        if (!meta) return "";
+        const name = baseName(meta.name || "");
+        const d = meta.otime ? dateTime(meta.otime) : "";
+        return (d ? d + " · " : "") + (name || meta.name || "");
+      }
+      function diffMiddleTruncate(text, max = 56) {
+        const s = String(text || "");
+        if (s.length <= max) return s;
+        const head = Math.ceil((max - 1) * 0.6);
+        const tail = max - 1 - head;
+        return s.slice(0, head) + "…" + s.slice(s.length - tail);
+      }
+      function diffFormatElapsed(sec) {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        return Math.floor(s / 60) + " min " + (s % 60) + " s";
+      }
+      function isDiffRowRestorable(row) {
+        return !(row.kind === "added" && diffJob?.payload?.is_live);
+      }
+      function stopDiffElapsedTimer() {
+        if (diffElapsedTimer) {
+          win.clearInterval(diffElapsedTimer);
+          diffElapsedTimer = null;
+        }
+      }
+      function startDiffElapsedTimer() {
+        stopDiffElapsedTimer();
+        if (!diffJob || !["queued", "running"].includes(diffJob.state)) return;
+        diffElapsedTimer = win.setInterval(() => {
+          if (disposed || !diffJob || !["queued", "running"].includes(diffJob.state)) {
+            stopDiffElapsedTimer();
+            return;
+          }
+          renderDiffRunning();
+        }, 1000);
+      }
+      function sameSubvolumeSnapshots() {
+        if (!fs) return [];
+        const parentUuid = snapshot.parent_uuid || null;
+        return (fs.subvolumes || [])
+          .filter(
+            (s) =>
+              s &&
+              s.ro === true &&
+              s.ref?.uuid &&
+              s.ref.uuid !== snapshot.ref.uuid &&
+              (!parentUuid || !s.parent_uuid || s.parent_uuid === parentUuid),
+          )
+          .sort(
+            (a, b) =>
+              (madeSeconds(b) || 0) - (madeSeconds(a) || 0) ||
+              Number(b.cgen || 0) - Number(a.cgen || 0),
+          );
+      }
+      function populateDiffSelect() {
+        const prev = diffSelect.value;
+        diffSelect.replaceChildren();
+        diffSelect.append(el("option", "Choose snapshot or Current data…", { value: "" }));
+        diffSelect.append(el("option", "Current data", { value: "__live__" }));
+        for (const s of sameSubvolumeSnapshots()) {
+          const d = madeSeconds(s) ? dateTime(madeSeconds(s)) + " · " : "";
+          diffSelect.append(
+            el("option", d + (baseName(s.name) || s.name || s.ref.uuid), {
+              value: s.ref.uuid,
+            }),
+          );
+        }
+        if (prev && [...diffSelect.options].some((o) => o.value === prev)) {
+          diffSelect.value = prev;
+        } else if (diffJob) {
+          if (diffJob.payload?.is_live) diffSelect.value = "__live__";
+          else {
+            const other =
+              diffJob.payload?.to_ref?.uuid === snapshot.ref.uuid
+                ? diffJob.payload?.from_ref?.uuid
+                : diffJob.payload?.to_ref?.uuid;
+            if (other && [...diffSelect.options].some((o) => o.value === other))
+              diffSelect.value = other;
+          }
+        }
+        diffCompareBtn.disabled = !diffSelect.value || diffBusy;
+      }
+      function syncDiffVisibility() {
+        const showingDiff = diffOn && diffShowing && !restoreOpen;
+        const showRun =
+          diffOn &&
+          Boolean(
+            diffJob &&
+              (["queued", "running"].includes(diffJob.state) || diffReadyPending),
+          );
+        diffBar.hidden = !diffOn || restoreOpen;
+        diffRunningBar.hidden = !showRun;
+        diffBanner.hidden = !diffOn || !diffBanner.childElementCount || restoreOpen;
+        diffDirection.hidden = !showingDiff || !diffDirection.childElementCount;
+        const hideDiffChrome =
+          !showingDiff || Boolean(diffPage?.truncated) || Boolean(diffPage?.cache_missing);
+        diffNavRow.hidden = hideDiffChrome;
+        diffToolbar.hidden = hideDiffChrome;
+        diffControls.hidden = hideDiffChrome;
+        diffWrap.hidden = !showingDiff;
+        const showBrowseControls = !restoreOpen && !showingDiff;
+        const showBrowseList =
+          !restoreOpen && !showingDiff && selectionReview.hidden;
+        crumbs.hidden = !showBrowseControls;
+        bar.hidden = !showBrowseControls;
+        controls.hidden = !showBrowseControls;
+        statusBox.hidden =
+          restoreOpen ||
+          (showingDiff && statusBox.classList.contains("btrd-explorer-sleep"));
+        wrap.hidden = !showBrowseList;
+        notice.textContent = diffOn
+          ? "Read-only comparison · Nothing is changed until you restore."
+          : "Read-only snapshot · Select files to download or restore.";
+      }
+      function renderDiffRunning() {
+        diffRunningBar.replaceChildren();
+        if (!diffJob) {
+          syncDiffVisibility();
+          return;
+        }
+        if (diffReadyPending) {
+          const showBtn = button(
+            "Show diff",
+            () => {
+              diffReadyPending = false;
+              closeRestore();
+              diffShowing = true;
+              diffOffset = 0;
+              diffPath = diffJob.payload?.prefix || "";
+              loadDiffPage();
+            },
+            { class: "btrd-primary" },
+          );
+          diffRunningBar.append(
+            el("strong", "Comparison finished."),
+            el("span", "Ready to view when you finish restoring.", "btrd-muted"),
+            showBtn,
+          );
+          syncDiffVisibility();
+          return;
+        }
+        if (!["queued", "running"].includes(diffJob.state)) {
+          syncDiffVisibility();
+          return;
+        }
+        const stages = Array.isArray(diffJob.stages) ? diffJob.stages : [];
+        const lastStage = stages.length ? stages[stages.length - 1]?.name : "";
+        let label = diffJob.state === "queued" ? "Waiting in queue…" : "Comparing…";
+        if (diffJob.waiting_for)
+          label = "Waiting for " + diffJob.waiting_for + " to finish…";
+        else if (lastStage === "taking-temp-snapshot")
+          label = "Taking a temporary snapshot…";
+        else if (lastStage === "removing-temp-snapshot")
+          label = "Removing the temporary snapshot…";
+        const started = diffJob.started_at || diffJob.created || serverNow();
+        const elapsedSec = Math.max(0, serverNow() - started);
+        const barEl = el("span", undefined, {
+          class: "btrd-diff-indeterminate",
+          "aria-hidden": "true",
+        });
+        const cancelBtn = button("Cancel", async () => {
+          try {
+            cancelBtn.disabled = true;
+            await perform("cancel", { job_id: diffJob.id });
+            schedulePoll();
+          } catch {} finally {
+            cancelBtn.disabled = false;
+          }
+        });
+        cancelBtn.style.marginLeft = "auto";
+        diffRunningBar.append(
+          el("strong", label),
+          el("span", diffFormatElapsed(elapsedSec), "btrd-mono"),
+          barEl,
+          el("span", "You can keep browsing this snapshot below.", "btrd-muted"),
+          cancelBtn,
+        );
+        syncDiffVisibility();
+      }
+      function renderDiffBanner() {
+        diffBanner.replaceChildren();
+        diffBanner.removeAttribute("data-severity");
+        if (diffStaleLive && diffJob?.payload?.is_live) {
+          diffBanner.dataset.severity = "warning";
+          const again = button("Compare again", () => startDiff(true, diffJob.payload?.prefix || ""), {
+            class: "btrd-primary",
+          });
+          again.style.marginLeft = "auto";
+          diffBanner.append(
+            el("strong", "Current data changed after this comparison."),
+            el("span", "Compare again."),
+            again,
+          );
+        } else if (diffJob && ["failed", "recovery_required"].includes(diffJob.state)) {
+          diffBanner.dataset.severity = "danger";
+          const retry = button("Try again", () => startDiff(true, diffJob.payload?.prefix || ""));
+          retry.style.marginLeft = "auto";
+          diffBanner.append(
+            el("strong", "Comparison failed: "),
+            el("span", describeCode(diffJob.error_message || diffJob.error || "Comparison failed.")),
+            retry,
+          );
+        } else if (diffJob && diffJob.state === "cancelled") {
+          diffBanner.dataset.severity = "warning";
+          const again = button("Compare again", () => startDiff(true, diffJob.payload?.prefix || ""));
+          again.style.marginLeft = "auto";
+          const hasTempHold =
+            Array.isArray(diffJob.retained) &&
+            diffJob.retained.some((r) => r?.reason === "diff-temp-snapshot");
+          diffBanner.append(
+            el(
+              "span",
+              diffJob.cleanup_warning ||
+                (hasTempHold
+                  ? "Comparison cancelled, but the temporary snapshot is still retained. Check Jobs to clean it up."
+                  : "Comparison cancelled. Any temporary snapshot was removed."),
+            ),
+            again,
+          );
+        } else if (diffJob && diffJob.cleanup_warning) {
+          diffBanner.dataset.severity = "warning";
+          diffBanner.append(el("span", diffJob.cleanup_warning));
+        } else if (diffWarning) {
+          diffBanner.dataset.severity = "warning";
+          diffBanner.append(el("span", diffWarning));
+        } else if (diffInfo?.swapped || diffJob?.payload?.swapped) {
+          diffBanner.append(
+            el("span", "The older snapshot is always on the left. Sides were swapped."),
+          );
+        } else if (diffInfo?.nested_subvolumes?.length) {
+          diffBanner.append(
+            el(
+              "span",
+              "Nested subvolumes are not compared here: " +
+                diffInfo.nested_subvolumes.join(", ") +
+                ".",
+            ),
+          );
+        }
+        syncDiffVisibility();
+      }
+      async function fetchDiffInfo() {
+        const target = diffSelect.value;
+        diffInfo = null;
+        diffHint.textContent = "";
+        diffCompareBtn.disabled = !target || diffBusy;
+        diffCompareBtn.textContent = "Compare";
+        if (!target) {
+          renderDiffBanner();
+          return;
+        }
+        const isLive = target === "__live__";
+        if (isLive) {
+          diffHint.textContent =
+            "Director takes a temporary read-only snapshot, compares, and deletes it right after.";
+        }
+        if (asksFirst() && !ready) {
+          diffHint.textContent =
+            (diffHint.textContent ? diffHint.textContent + " · " : "") +
+            "Disk may be asleep · Click Compare to wake and compare.";
+          renderDiffBanner();
+          return;
+        }
+        const targetSnap = isLive
+          ? null
+          : sameSubvolumeSnapshots().find((s) => s.ref.uuid === target) || null;
+        try {
+          const info = await api("diff_info", {
+            from_ref: snapshot.ref,
+            ...(targetSnap ? { to_ref: targetSnap.ref } : {}),
+            is_live: isLive,
+          });
+          if (disposed || diffSelect.value !== target) return;
+          diffInfo = info;
+          if (info.reusable_job?.state === "completed")
+            diffCompareBtn.textContent = "Show cached diff";
+          renderDiffBanner();
+        } catch (error) {
+          if (!disposed) status(error?.message || "Cannot prepare comparison.", true);
+        }
+      }
+      async function startDiff(force = false, prefix = "") {
+        const target =
+          diffSelect.value ||
+          (diffJob
+            ? diffJob.payload?.is_live
+              ? "__live__"
+              : diffJob.payload?.to_ref?.uuid === snapshot.ref.uuid
+                ? diffJob.payload?.from_ref?.uuid
+                : diffJob.payload?.to_ref?.uuid
+            : "");
+        if (!target || diffBusy) return;
+        const isLive = target === "__live__";
+        const targetSnap = isLive
+          ? null
+          : sameSubvolumeSnapshots().find((s) => s.ref.uuid === target) || null;
+        const fallbackToRef =
+          !isLive && !targetSnap && diffJob
+            ? diffJob.payload?.to_ref?.uuid === target
+              ? diffJob.payload.to_ref
+              : diffJob.payload?.from_ref?.uuid === target
+                ? diffJob.payload.from_ref
+                : null
+            : null;
+        const resolvedToRef = targetSnap ? targetSnap.ref : fallbackToRef;
+        diffGeneration++;
+        diffBusy = true;
+        diffCompareBtn.disabled = true;
+        diffStaleLive = false;
+        diffWarning = "";
+        try {
+          const res = await perform("diff_start", {
+            from_ref: snapshot.ref,
+            ...(resolvedToRef ? { to_ref: resolvedToRef } : {}),
+            is_live: isLive,
+            prefix,
+            force: Boolean(force),
+          });
+          if (disposed) return;
+          diffJob = res.job;
+          if (res.warning) {
+            diffWarning = String(res.warning);
+            status(diffWarning, true);
+          }
+          if (diffJob.state === "completed") {
+            diffShowing = true;
+            diffPath = prefix;
+            diffOffset = 0;
+            diffSelected.clear();
+            await loadDiffPage();
+          } else {
+            renderDiffRunning();
+            renderDiffBanner();
+            startDiffElapsedTimer();
+            schedulePoll();
+          }
+        } catch (error) {
+          if (!disposed) status(error?.message || "Could not start comparison.", true);
+        } finally {
+          diffBusy = false;
+          diffCompareBtn.disabled = !diffSelect.value;
+          syncDiffVisibility();
+        }
+      }
+      function renderDiffBreadcrumbs() {
+        diffCrumbs.replaceChildren(
+          button(
+            [svgIcon("snapshot"), el("span", "Diff root")],
+            () => {
+              diffPath = "";
+              diffOffset = 0;
+              loadDiffPage();
+            },
+            { class: "btrd-crumb" },
+          ),
+        );
+        let p = "";
+        for (const part of diffPath.split("/").filter(Boolean)) {
+          p += (p ? "/" : "") + part;
+          const dest = p;
+          diffCrumbs.append(
+            el("span", "/", "btrd-crumb-path"),
+            button([svgIcon("folder"), el("span", part)], () => {
+              diffPath = dest;
+              diffOffset = 0;
+              loadDiffPage();
+            }, { class: "btrd-crumb" }),
+          );
+        }
+      }
+      function syncDiffSelection() {
+        const n = diffSelected.size;
+        diffSelCount.textContent = n + " selected";
+        diffSelClear.disabled = !n;
+        diffBulkRestore.disabled = !n || !available || gated("restore") || formBusy;
+        diffBulkZip.disabled = !n || !available || formBusy;
+        for (const chk of diffWrap.querySelectorAll("input[type=checkbox][data-diff-token]"))
+          chk.checked = diffSelected.has(chk.dataset.diffToken);
+      }
+      function diffRowDownloadSide(row) {
+        const isLive = Boolean(diffJob?.payload?.is_live);
+        const fromRef = diffJob?.payload?.from_ref || snapshot.ref;
+        const toRef = diffJob?.payload?.to_ref || null;
+        if (row.kind === "deleted") return { ref: fromRef, token: row.path_token };
+        if (isLive)
+          return {
+            ref: fromRef,
+            token: row.kind === "renamed" && row.old_path_token ? row.old_path_token : row.path_token,
+          };
+        return { ref: toRef || fromRef, token: row.path_token };
+      }
+      function openDiffRestore(items) {
+        if (!items.length) return;
+        openRestoreForm({ diffItems: items });
+      }
+      function queueDiffArchive(items) {
+        if (!items.length || !diffJob || formBusy) return;
+        const isLive = Boolean(diffJob.payload?.is_live);
+        if (!isLive && items.some((i) => i.kind === "added") && items.some((i) => i.kind === "deleted")) {
+          status("Added items exist only in Newer (To) and Deleted items exist only in Older (From). Download them separately.", true);
+          return;
+        }
+        const useTo = !isLive && items.some((i) => i.kind === "added") && Boolean(diffJob.payload?.to_ref);
+        const useRef = useTo ? diffJob.payload.to_ref : diffJob.payload.from_ref;
+        const tokens = items.map((i) =>
+          !useTo && i.kind === "renamed" && i.old_path_token ? i.old_path_token : i.path_token,
+        );
+        reviewAction(
+          "archive",
+          { selection: { ref: useRef, path_tokens: tokens }, ref: useRef },
+          snapshot,
+          {
+            onConfirmed: (result) => {
+              if (result && result.job) trackJob(result.job);
+            },
+          },
+        );
+      }
+      async function loadDiffPage() {
+        if (disposed || !diffJob) return;
+        const mine = ++diffGeneration;
+        try {
+          const kindsCsv = diffKinds.size ? [...diffKinds].join(",") : "none";
+          const page = await api("diff_page", {
+            job_id: diffJob.id,
+            path: diffPath,
+            view: diffView,
+            kinds: kindsCsv,
+            filter: diffFilter,
+            offset: diffOffset,
+            limit: 200,
+            enrich: !(asksFirst() && !ready),
+          });
+          if (disposed || mine !== diffGeneration) return;
+          diffPage = page;
+          if (page.job) diffJob = page.job;
+          if (page.cache_missing) {
+            diffWrap.replaceChildren();
+            const again = button(
+              "Compare again",
+              () => startDiff(true, diffJob.payload?.prefix || ""),
+              { class: "btrd-primary" },
+            );
+            const box = el("div", undefined, { class: "btrd-diff-empty" });
+            box.append(
+              el("strong", "Previous result is no longer available"),
+              el(
+                "p",
+                "Temporary comparison results are kept in memory and cleared on expiry or reboot.",
+              ),
+              again,
+            );
+            diffWrap.append(box);
+            syncDiffVisibility();
+            return;
+          }
+          const counts = page.counts || {
+            total: 0,
+            added: 0,
+            modified: 0,
+            deleted: 0,
+            renamed: 0,
+            attributes: 0,
+            changed_bytes: 0,
+          };
+          const changedNote =
+            counts.changed_bytes > 0
+              ? " · about " + bytes(counts.changed_bytes) + " of changed ranges"
+              : "";
+          const isSizeTrunc =
+            Boolean(page.truncated) && page.truncated_reason === "size";
+          diffSummaryRight.textContent = page.truncated
+            ? isSizeTrunc
+              ? Number(counts.total || 0).toLocaleString() + " changes (list too large)"
+              : "More than " + Number(page.limit || 100000).toLocaleString() + " changes"
+            : Number(counts.total || 0).toLocaleString() + " changes" + changedNote;
+          diffDirection.replaceChildren(
+            el("span", "Older (From):"),
+            el("code", diffSideLabel(diffJob.payload?.from_meta)),
+            el("span", "→"),
+            el("span", "Newer (To):"),
+            el(
+              "code",
+              diffJob.payload?.is_live
+                ? "Current data"
+                : diffSideLabel(diffJob.payload?.to_meta),
+            ),
+          );
+          for (const [k, ctrl] of diffKindButtons)
+            ctrl.count.textContent = Number(counts[k] || 0).toLocaleString();
+          renderDiffBreadcrumbs();
+          segFolders.setAttribute("aria-pressed", String(diffView === "folders"));
+          segFlat.setAttribute("aria-pressed", String(diffView === "flat"));
+          diffWrap.replaceChildren();
+          if (page.truncated) {
+            const b = el("div", undefined, { class: "btrd-diff-banner" });
+            b.dataset.severity = "warning";
+            b.append(
+              el(
+                "strong",
+                isSizeTrunc
+                  ? "The change list is too large to load at once (" +
+                    Number(counts.total || 0).toLocaleString() +
+                    " changes)."
+                  : "More than " +
+                    Number(page.limit || 100000).toLocaleString() +
+                    " changes. The full list is not shown.",
+              ),
+              el("span", "Click a folder below to compare only that folder with full change labels."),
+            );
+            const t = el("table", undefined, { class: "btrd-table btrd-diff-overflow-table" });
+            const th = el("thead");
+            const hr = el("tr");
+            for (const h of ["Folder", "Changes", "Action"]) {
+              const c = el("th", h);
+              c.scope = "col";
+              hr.append(c);
+            }
+            th.append(hr);
+            const tb = el("tbody");
+            for (const f of page.top_folders || []) {
+              const tr = el("tr");
+              const folderPrefix =
+                (diffJob.payload?.prefix ? diffJob.payload.prefix + "/" : "") + f.name;
+              const nameCell = el("td");
+              nameCell.append(svgIcon("folder"), el("span", " " + f.name));
+              const openTd = el("td");
+              if (f.name === "(root)") {
+                openTd.append(el("span", "Root files", "btrd-muted"));
+              } else if (f.non_utf8) {
+                openTd.append(el("span", "Non-UTF-8 name", "btrd-muted"));
+              } else {
+                const openBtn = button(
+                  "Compare folder",
+                  () => startDiff(false, folderPrefix),
+                );
+                openTd.append(openBtn);
+              }
+              tr.append(
+                nameCell,
+                el("td", Number(f.count || 0).toLocaleString() + " changes", "btrd-mono"),
+                openTd,
+              );
+              tb.append(tr);
+            }
+            t.append(th, tb);
+            diffWrap.append(b, t);
+            syncDiffVisibility();
+            return;
+          }
+          const rows = page.entries || [];
+          if (!rows.length) {
+            const box = el("div", undefined, { class: "btrd-diff-empty" });
+            if ((counts.total || 0) === 0) {
+              box.append(
+                el("strong", "No changes between these snapshots."),
+                el(
+                  "p",
+                  "No files or folders were added, modified, deleted, renamed or had attribute changes.",
+                ),
+              );
+            } else {
+              const clr = button("Clear filters", () => {
+                diffKinds = new Set(["added", "modified", "deleted", "renamed", "attributes"]);
+                for (const [, c] of diffKindButtons)
+                  c.button.setAttribute("aria-pressed", "true");
+                diffFilter = "";
+                diffSearch.value = "";
+                diffOffset = 0;
+                loadDiffPage();
+              });
+              box.append(
+                el("strong", "Nothing matches the filter."),
+                el(
+                  "p",
+                  "Active filters hide all " +
+                    Number(counts.total).toLocaleString() +
+                    " changes in this view.",
+                ),
+                clr,
+              );
+            }
+            diffWrap.append(box);
+            diffPageCount.textContent = "Page 1 / 1 · Items 0 of 0";
+            diffPrev.disabled = true;
+            diffNext.disabled = true;
+            syncDiffSelection();
+            syncDiffVisibility();
+            return;
+          }
+          const t = el("table", undefined, { class: "btrd-table btrd-diff-table" });
+          const th = el("thead");
+          const hr = el("tr");
+          for (const [h, cls] of [
+            ["Select", ""],
+            ["Name", ""],
+            ["Change", "btrd-diff-change-col"],
+            ["Size", ""],
+            ["Modified", ""],
+            ["Actions", ""],
+          ]) {
+            const c = el("th", h, cls || undefined);
+            c.scope = "col";
+            hr.append(c);
+          }
+          th.append(hr);
+          const tb = el("tbody");
+          t.append(th, tb);
+          for (const row of rows) {
+            const tr = el("tr");
+            if (row.is_nav_folder) {
+              const openDir = button([svgIcon("folder"), el("span", row.name)], () => {
+                diffPath = row.path;
+                diffOffset = 0;
+                loadDiffPage();
+              }, { class: "btrd-file-name" });
+              const dirTd = el("td");
+              dirTd.append(openDir);
+              tr.append(
+                el("td"),
+                dirTd,
+                el("td", row.change_count + " " + plural(row.change_count, "change"), "btrd-muted"),
+                el("td", "Folder"),
+                el("td", "—", "btrd-muted"),
+                el("td"),
+              );
+              tb.append(tr);
+              continue;
+            }
+            const restorable = isDiffRowRestorable(row) && row.available !== false;
+            const tok = row.path_token || row.path;
+            const chk = el("input", undefined, {
+              type: "checkbox",
+              "aria-label": "Select " + row.path,
+            });
+            chk.dataset.diffToken = tok;
+            chk.checked = diffSelected.has(tok);
+            chk.disabled = !restorable;
+            chk.addEventListener("change", () => {
+              if (chk.checked) diffSelected.set(tok, row);
+              else diffSelected.delete(tok);
+              syncDiffSelection();
+            });
+            const displayName = diffView === "flat" ? row.path : row.name || row.path;
+            const nameCell = el("td");
+            const labelSpan = el("span", undefined, {
+              class: "btrd-file-name",
+              title: row.path,
+            });
+            labelSpan.append(
+              svgIcon(
+                row.entry_type === "directory"
+                  ? "folder"
+                  : row.entry_type === "symlink"
+                    ? "link"
+                    : "file",
+              ),
+              el("span", diffMiddleTruncate(displayName)),
+            );
+            nameCell.append(labelSpan);
+            if (row.old_path)
+              nameCell.append(el("span", "← " + row.old_path, "btrd-diff-oldpath"));
+            if (row.entry_type === "symlink")
+              nameCell.append(
+                el(
+                  "small",
+                  row.available !== false
+                    ? "Symbolic link · restored as a link, not followed"
+                    : "Symbolic link · not selectable (absolute, escaping or unsupported target)",
+                  "btrd-muted",
+                ),
+              );
+            const chgCell = el("td", undefined, { class: "btrd-diff-change-col" });
+            const stack = el("div", undefined, { class: "btrd-diff-change-stack" });
+            const badgeLabel =
+              {
+                added: "Added",
+                modified: "Modified",
+                deleted: "Deleted",
+                renamed: "Renamed",
+                attributes: "Attributes only",
+              }[row.kind] || row.kind;
+            const badge = el("span", badgeLabel, {
+              class: "btrd-diff-badge",
+              "data-kind": row.kind,
+            });
+            stack.append(badge);
+            if (row.renamed_modified)
+              stack.append(el("span", "and modified", "btrd-diff-change-sub"));
+            else if (row.replaced)
+              stack.append(el("span", "Replaced", "btrd-diff-change-sub"));
+            else if (row.entry_type === "directory" && row.deleted_items > 0)
+              stack.append(
+                el(
+                  "span",
+                  Number(row.deleted_items).toLocaleString() +
+                    " " +
+                    plural(row.deleted_items, "item"),
+                  "btrd-diff-change-sub",
+                ),
+              );
+            else if (row.changed_bytes > 0)
+              stack.append(
+                el("span", "about " + bytes(row.changed_bytes), "btrd-diff-change-sub"),
+              );
+            chgCell.append(stack);
+            const sizeText =
+              row.entry_type === "directory"
+                ? "Folder"
+                : row.entry_type === "symlink"
+                  ? "Symlink"
+                  : row.size !== null && row.size !== undefined
+                    ? bytes(row.size)
+                    : "—";
+            const modText = row.mtime ? dateTime(row.mtime) : "—";
+            const actCell = el("td");
+            const actWrap = el("div", undefined, { class: "btrd-diff-row-actions" });
+            if (
+              row.entry_type === "file" &&
+              row.available !== false &&
+              !(row.kind === "added" && diffJob.payload?.is_live)
+            ) {
+              const dl = diffRowDownloadSide(row);
+              actWrap.append(
+                button(
+                  [svgIcon("download"), el("span", "Download")],
+                  async () => {
+                    try {
+                      const r = await perform("download", {
+                        ref: dl.ref,
+                        path_token: dl.token,
+                      });
+                      if (r && r.url) win.location.assign(r.url);
+                    } catch (error) {
+                      if (!disposed)
+                        status(error?.message || "Download failed.", true);
+                    }
+                  },
+                  { "aria-label": "Download " + displayName },
+                ),
+              );
+            }
+            if (restorable) {
+              actWrap.append(
+                button(
+                  [svgIcon("restore"), el("span", "Restore…")],
+                  () => openDiffRestore([row]),
+                  { "aria-label": "Restore " + displayName },
+                ),
+              );
+            } else if (row.kind === "added" && diffJob.payload?.is_live) {
+              const note = el("span", "In Current data", "btrd-muted");
+              note.title =
+                "Already in Current data; nothing to restore from the older snapshot.";
+              actWrap.append(note);
+            }
+            actCell.append(actWrap);
+            const chkTd = el("td");
+            chkTd.append(chk);
+            tr.append(chkTd, nameCell, chgCell, el("td", sizeText), el("td", modText), actCell);
+            tb.append(tr);
+          }
+          diffWrap.append(t);
+          const totalRows = Number(page.total || 0);
+          diffPageCount.textContent =
+            "Page " +
+            (Math.floor(diffOffset / 200) + 1) +
+            " / " +
+            Math.max(1, Math.ceil(totalRows / 200)) +
+            " · Items " +
+            (totalRows
+              ? diffOffset + 1 + "–" + Math.min(diffOffset + 200, totalRows) + " of " + totalRows
+              : "0 of 0");
+          diffPrev.disabled = diffOffset === 0;
+          diffNext.disabled = diffOffset + 200 >= totalRows;
+          renderDiffBanner();
+          syncDiffSelection();
+          syncDiffVisibility();
+        } catch (error) {
+          if (!disposed) status(error?.message || "Could not load diff page.", true);
+        }
+      }
+      diffToggle.addEventListener(
+        "click",
+        () => {
+          diffOn = !diffOn;
+          diffToggle.setAttribute("aria-pressed", String(diffOn));
+          diffToggleText.textContent = diffOn ? "Diff: On" : "Diff: Off";
+          if (diffOn) {
+            populateDiffSelect();
+            if (diffJob?.state === "completed") {
+              diffShowing = true;
+              loadDiffPage();
+            } else if (diffSelect.value) {
+              fetchDiffInfo();
+            }
+          } else {
+            diffGeneration++;
+            diffShowing = false;
+          }
+          syncDiffVisibility();
+        },
+        { signal },
+      );
+      diffSelect.addEventListener(
+        "change",
+        () => {
+          diffGeneration++;
+          diffShowing = false;
+          diffJob = null;
+          diffPage = null;
+          diffStaleLive = false;
+          diffWarning = "";
+          diffReadyPending = false;
+          stopDiffElapsedTimer();
+          fetchDiffInfo();
+          syncDiffVisibility();
+        },
+        { signal },
+      );
+      diffSearch.addEventListener(
+        "input",
+        () => {
+          if (diffFilterTimer) win.clearTimeout(diffFilterTimer);
+          diffFilter = diffSearch.value;
+          diffOffset = 0;
+          diffFilterTimer = win.setTimeout(() => {
+            diffFilterTimer = null;
+            loadDiffPage();
+          }, 160);
+        },
+        { signal },
+      );
+
       filter.addEventListener(
         "input",
         () => {
@@ -11320,6 +12539,7 @@ for (const snapshot of visible) {
       host.addEventListener(
         "keydown",
         (event) => {
+          if (restoreOpen || (diffOn && diffShowing)) return;
           if (event.key === "Escape" && filter.value) {
             event.preventDefault();
             filter.value = "";
@@ -11356,6 +12576,11 @@ for (const snapshot of visible) {
           clearTimeout(debounce);
           debounce = null;
         }
+        if (diffFilterTimer) {
+          win.clearTimeout(diffFilterTimer);
+          diffFilterTimer = null;
+        }
+        stopDiffElapsedTimer();
         events.abort();
         layer.remove();
         if (fm && fm.layer === layer) fm = null;
@@ -11375,6 +12600,19 @@ for (const snapshot of visible) {
       closeButton.onclick = () => close();
       if (asksFirst()) showUnreadPanel();
       else load();
+      if (initialDiffJob) {
+        populateDiffSelect();
+        if (diffJob.state === "completed") {
+          diffShowing = true;
+          diffPath = diffJob.payload?.prefix || "";
+          loadDiffPage();
+        } else {
+          renderDiffRunning();
+          startDiffElapsedTimer();
+          schedulePoll();
+        }
+        syncDiffVisibility();
+      }
       loadSnapshotJobs();
     }
     // ---------- Policies / Replication ----------
@@ -14524,6 +15762,7 @@ for (const snapshot of visible) {
       ["acl", "POSIX ACL"],
       ["quota", "Quota"],
       ["archive", "ZIP"],
+      ["diff", "Snapshot Diff"],
       ["restore", "Restore"],
       ["rollback", "Rollback"],
       ["convertdirectory", "Convert directory"],
@@ -14564,6 +15803,13 @@ for (const snapshot of visible) {
         "Job";
       const objects = (job.scope && job.scope.objects) || [];
       const payload = job.payload || {};
+      if (job.type === "diff") {
+        const fromName = baseName(job.payload?.from_meta?.name || "") || "snapshot";
+        const toName = job.payload?.is_live
+          ? "Current data"
+          : baseName(job.payload?.to_meta?.name || "") || "snapshot";
+        return "Snapshot Diff · " + fromName + " → " + toName;
+      }
       if (job.type === "delete-snapshots")
         return (
           "Delete " +
@@ -15971,6 +17217,25 @@ for (const snapshot of visible) {
             );
           if (gated("resumeconversion")) buttons.append(modeNote("resume it"));
         }
+        if (job.type === "diff" && job.state === "completed") {
+          const d = job.diff || {};
+          if (d.cache_status === "ready") {
+            buttons.append(
+              button("Open Diff", () => openDiffJob(job), {
+                class: "btrd-primary",
+                "data-open-diff": job.id,
+              }),
+            );
+            if (d.expires)
+              body.append(
+                el("p", "Diff cache expires: " + dateTime(d.expires), "btrd-muted"),
+              );
+          } else {
+            body.append(
+              el("p", "Diff cache expired. Compare again.", "btrd-muted"),
+            );
+          }
+        }
         const artifact = job.state === "completed" ? job.artifact : null;
         if (artifact) {
           if (
@@ -16119,7 +17384,12 @@ for (const snapshot of visible) {
                 const reviewed = await perform("release_review", {
                   job_id: job.id,
                 });
-                const ui = openActionDialog("Release retained objects");
+                const deletesTemp = Boolean(reviewed.summary?.deletes_temp_snapshot);
+                const ui = openActionDialog(
+                  deletesTemp
+                    ? "Delete temporary snapshot and release"
+                    : "Release retained objects",
+                );
                 if (reviewed.summary?.warning)
                   ui.body.append(
                     el("p", reviewed.summary.warning, "btrd-error"),
@@ -16131,7 +17401,10 @@ for (const snapshot of visible) {
                   list,
                   el(
                     "p",
-                    "Releasing deletes nothing. Delete, rename and rollback become available again for these objects.",
+                    deletesTemp
+                      ? reviewed.summary?.notice ||
+                        "Confirming this action deletes Director’s hidden temporary comparison snapshot to free space and clears the hold. Your data and regular snapshots are not touched."
+                      : "Releasing deletes nothing. Delete, rename and rollback become available again for these objects.",
                   ),
                 );
                 ui.foot.append(
@@ -16139,7 +17412,7 @@ for (const snapshot of visible) {
                     class: "btrd-secondary",
                   }),
                   button(
-                    "Release retained",
+                    deletesTemp ? "Delete temporary snapshot" : "Release retained",
                     once(async () => {
                       try {
                         await perform("release_confirm", {

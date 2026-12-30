@@ -114,7 +114,7 @@ test("every snapshot operation has its symbol, in the order and with the help of
   assert.equal(list.getAttribute("aria-label"), "Operations for snaps/photos-daily");
   const help = [...view.doc.querySelectorAll(".btrd-snapshot-help dt")].map((n) => n.textContent);
   assert.deepEqual(help, ["Take snapshot", "Rename", "Protect", "Unprotect", "Clone", "Rollback", "Delete", "Referenced", "Exclusive"]);
-  assert.equal(row(view, "d").querySelector("[data-file-manager]").textContent, "File Manager");
+  assert.equal(row(view, "d").querySelector("[data-file-manager]").textContent, "File Manager / Diff");
   view.close();
 
   const held = plain();

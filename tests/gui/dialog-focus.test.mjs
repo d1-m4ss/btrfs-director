@@ -27,7 +27,7 @@ async function openDelete(view) {
   await click([...view.doc.querySelectorAll("button")].find((node) => node.textContent === "Delete selected snapshots"));
 }
 
-for (const [name, open] of [["action dialog", openDelete], ["File Manager", (view) => click(row(view.doc, "File Manager"))]])
+for (const [name, open] of [["action dialog", openDelete], ["File Manager", (view) => click(row(view.doc, "File Manager / Diff"))]])
   test("the " + name + " takes the focus and Tab stays inside it", async (t) => {
     const view = await snapshots();
     t.after(() => view.close());

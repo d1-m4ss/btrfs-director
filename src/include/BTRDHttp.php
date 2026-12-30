@@ -42,6 +42,8 @@ function btrdHttpRead(string $action,array $query,array $ctx): array {
  if($action==='btrbk_preflight'){btrdFields($query,['id'],['id']);if(!is_string($query['id'])||preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D',$query['id'])!==1)btrdFail('INVALID_INPUT','An exact definition ID is required');return btrdBtrbkPreflight($ctx,$query['id']);}
  if($action==='hooks'){btrdFields($query,[]);return btrdHookList($ctx);}
  if($action==='files'){$ref=btrdObjectRef($query['ref']??[]);unset($query['ref']);if(isset($query['page'])){if(!is_int($query['page'])||$query['page']<0||$query['page']>100000)btrdFail('INVALID_INPUT','Invalid page');$query['offset']=$query['page']*100;unset($query['page']);}return btrdExplore($ctx,$ref,$query);}
+ if($action==='diff_info'){btrdFields($query,['from_ref','to_ref','is_live','prefix'],['from_ref']);if(!is_array($query['from_ref']))btrdFail('INVALID_INPUT','An exact snapshot is required');$isLive=($query['is_live']??false)===true;$toRef=isset($query['to_ref'])&&is_array($query['to_ref'])?$query['to_ref']:null;$prefix=is_string($query['prefix']??null)?$query['prefix']:'';return btrdDiffResolvePair($ctx,$query['from_ref'],$toRef,$isLive,$prefix,true);}
+ if($action==='diff_page')return btrdDiffReadPage($ctx,$query);
  if($action==='property_read'){btrdFields($query,['ref','property'],['ref','property']);if(!is_array($query['ref']))btrdFail('INVALID_INPUT','An exact subvolume is required');if(!is_string($query['property'])||!in_array($query['property'],['compression','ro'],true))btrdFail('PROPERTY_FORBIDDEN','Property is not allowlisted');$result=btrdProperty($ctx,btrdObjectRef($query['ref']),$query['property'],null);return ['property'=>$query['property'],'value'=>$result['evidence'][$query['property']]??null];}
  if($action==='compression_probe'){btrdFields($query,['ref'],['ref']);if(!is_array($query['ref']))btrdFail('INVALID_INPUT','An exact subvolume is required');return btrdCompressionProbe($ctx,$query['ref']);}
  if($action==='nocow_probe'){btrdFields($query,['ref','max_entries','max_depth'],['ref']);if(!is_array($query['ref']))btrdFail('INVALID_INPUT','An exact subvolume or filesystem is required');$opts=[];if(array_key_exists('max_entries',$query))$opts['max_entries']=$query['max_entries'];if(array_key_exists('max_depth',$query))$opts['max_depth']=$query['max_depth'];return btrdNocowProbe($ctx,$query['ref'],$opts);}
@@ -225,5 +227,24 @@ function btrdHttpMutation(string $action,array $payload,array $ctx): array {
  if($action==='preferences_save')return btrdJobPreferencesSave($ctx,$payload);
  if($action==='jobs_delete_finished')return btrdHistoryDeleteFinished($ctx,$payload);
  if($action==='jobs_delete_one')return btrdHistoryDeleteOne($ctx,$payload);
+ if($action==='diff_start'){
+  btrdFields($payload,['from_ref','to_ref','is_live','prefix','force'],['from_ref']);
+  if(!is_array($payload['from_ref']))btrdFail('INVALID_INPUT','An exact snapshot is required');
+  $isLive=($payload['is_live']??false)===true;
+  $toRef=isset($payload['to_ref'])&&is_array($payload['to_ref'])?$payload['to_ref']:null;
+  $prefix=is_string($payload['prefix']??null)?$payload['prefix']:'';
+  $force=($payload['force']??false)===true;
+  $pair=btrdDiffResolvePair($ctx,$payload['from_ref'],$toRef,$isLive,$prefix);
+  if(!$force&&!empty($pair['reusable_job']['id'])){
+   $existing=btrdJobValidate(btrdStateRead($ctx,'jobs',$pair['reusable_job']['id']));
+   return ['job'=>$existing,'diff'=>btrdDiffJobMeta($ctx,$existing),'reused'=>true];
+  }
+  $scope=['objects'=>[$pair['from_ref'],$isLive?$pair['live_ref']:$pair['to_ref']],'targets'=>[],'exclusions'=>[]];
+  $jobPayload=['action'=>'diff','fsid'=>$pair['fsid'],'is_live'=>$isLive,'swapped'=>$pair['swapped'],'prefix'=>$pair['prefix'],'from_ref'=>$pair['from_ref'],'to_ref'=>$pair['to_ref'],'live_ref'=>$pair['live_ref'],'from_meta'=>$pair['from_meta'],'to_meta'=>$pair['to_meta']];
+  $review=btrdReviewCreate($ctx,'diff',['scope'=>$scope,'definition_revision'=>0,'request'=>$jobPayload]);
+  $requestId=substr($review['token'],0,48);
+  $job=btrdEnqueue($ctx,'diff',['scope'=>$scope,'definition_revision'=>0,'request_id'=>$requestId,'payload'=>$jobPayload,'review'=>$review['token']]);
+  return ['job'=>$job,'diff'=>btrdDiffJobMeta($ctx,$job)]+($job['state']==='queued'?btrdDrainStart($ctx):[]);
+ }
  btrdFail('ACTION_FORBIDDEN','Unknown administrative operation');
 }
