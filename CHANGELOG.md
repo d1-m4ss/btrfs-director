@@ -1,3 +1,12 @@
+### 2026.12.30.2
+
+- **Diff parser performance (linear O(N)):** replaced the O(N²) directory-rename scan in `btrd-file-ops.pl` (and the PHP fallback parser) with a parent-to-children subtree index so comparing tens of thousands of new files (`mkfile` + `rename`) finishes in seconds instead of timing out, including nested files modified before an ancestor directory rename.
+- **Accurate overflow (>100,000 changes) summary:** overflow mode now tracks temporary `o*-*` names from `btrfs send` instead of counting raw stream commands, so temporary names never appear in the Top-level folders table and new files count as `Added` rather than `Renamed`.
+- **Restore & download modified files inside renamed folders:** files modified or attribute-changed inside a renamed folder now record their pre-rename `old_path` and `old_path_token`, so restoring or downloading the `Older (From)` version resolves the original path in the older snapshot.
+- **Streaming NDJSON diff cache:** Diff results are now stored and paged as line-delimited compact JSON, cutting PHP memory usage for 100,000-entry comparisons well below the 128 MiB limit.
+- **Safer defaults & accuracy:** attribute-only changes (`chmod`/`chown`/`xattr`/`chattr`) now start as `entry_type: unknown` (preventing false file Download buttons on folders before browse enrichment); if the snapshot's original subvolume is missing, the Restore dialog no longer auto-selects another writable subvolume or `Overwrite` mode.
+- **Tests & documentation:** added direct Perl parser contract tests (including a 40,000-file benchmark), registered the native Btrfs `diff` suite in `tests/native/diff.php`, and updated `README.md` and `docs/KNOWN_LIMITATIONS.md` for Diff and `copy-beside` restore.
+
 ### 2026.12.30.1
 
 - **Snapshot File Manager / Diff:** unified **File Manager / Diff** inside the Snapshot File Manager (Diff starts Off by default so browsing stays fast and never wakes sleeping HDDs). Compares any two read-only snapshots of the same subvolume — ordered Older (From) → Newer (To) by generation — using confined `btrfs send --no-data -p | btrfs receive --dump`, with 5 change kinds (`Added`, `Modified`, `Deleted`, `Renamed`, and dedicated `Attributes only`), changed-byte estimates, collapsed deleted folders (including nested kernel temp-rename chains), `Folders` / `All changes` views, and >100,000-change / size-cap folder drill-down (`Compare folder`).

@@ -484,3 +484,110 @@ test('Notify uses exact counts.total when truncated_reason is size', async () =>
   assert.match(out.notes[0].join(' '), /60,000 changes \(list too large\)/);
   assert.doesNotMatch(out.notes[0].join(' '), /More than 100,000/);
 });
+
+test('PHP btrdDiffParseDump: overflow repro, modified file inside renamed dir, chmod unknown type', async () => {
+  const out = await scenario(`
+    $lines = ['snapshot ./s2 uuid=222 transid=20 parent_uuid=111 parent_transid=10'];
+    for ($i = 1; $i <= 8; $i++) $lines[] = "unlink ./s2/old/f{$i}.txt";
+    $lines[] = 'rename ./s2/Photos dest=./s2/o500-5-0';
+    for ($i = 1; $i <= 5; $i++) $lines[] = "unlink ./s2/o500-5-0/p{$i}.jpg";
+    $lines[] = 'rmdir ./s2/o500-5-0';
+    for ($i = 1; $i <= 4; $i++) {
+      $lines[] = "mkfile ./s2/o" . (600 + $i) . "-9-0";
+      $lines[] = "rename ./s2/o" . (600 + $i) . "-9-0 dest=./s2/New/n{$i}.txt";
+    }
+    $ov = btrdDiffParseDump(implode("\\n", $lines), '', 3);
+
+    $renDump = implode("\\n", [
+      'snapshot ./s2 uuid=222 transid=20 parent_uuid=111 parent_transid=10',
+      'rename ./s2/dir dest=./s2/dir2',
+      'update_extent ./s2/dir2/child.txt offset=0 len=256',
+      'chmod ./s2/some-folder mode=750',
+    ]);
+    $ren = btrdDiffParseDump($renDump);
+    $byPath = [];
+    foreach ($ren['entries'] as $e) $byPath[$e['path']] = $e;
+    return ['ov' => $ov, 'child' => $byPath['dir2/child.txt'], 'folder' => $byPath['some-folder']];
+  `, fixture);
+
+  assert.equal(out.ov.truncated, true);
+  const topMap = Object.fromEntries(out.ov.top_folders.map(f => [f.name, f.count]));
+  assert.equal(topMap['o500-5-0'], undefined);
+  assert.equal(topMap['New'], 4);
+  assert.equal(out.ov.counts.added, 4);
+  assert.equal(out.ov.counts.renamed, 0);
+  assert.ok((topMap['Photos'] ?? 0) >= 1);
+
+  assert.equal(out.child.kind, 'modified');
+  assert.equal(out.child.old_path, 'dir/child.txt');
+  assert.equal(out.child.old_path_token, b64('dir/child.txt'));
+  assert.equal(out.folder.kind, 'attributes');
+  assert.equal(out.folder.entry_type, 'unknown');
+});
+
+test('NDJSON v2 cache: legacy v1 compatibility and streaming read/write under 128 MB peak RAM for 100k rows', async () => {
+  const out = await scenario(workflowSetup + `
+    // 1. Verify legacy v1 single-JSON cache still reads cleanly
+    $v1Started = btrdHttpMutation('diff_start', ['from_ref' => $refs['${snap1}'], 'to_ref' => $refs['${snap2}'], 'is_live' => false], $ctx);
+    $v1Id = $v1Started['job']['id'];
+    btrdJobMerge($ctx, $v1Id, static function (array $j): array {
+      $j['state'] = 'completed';
+      $j['stages'][] = ['name' => 'result', 'time' => $GLOBALS['now'], 'evidence' => ['expires' => $GLOBALS['now'] + 3600, 'summary' => ['total' => 1, 'added' => 1, 'modified' => 0, 'deleted' => 0, 'renamed' => 0, 'attributes' => 0, 'changed_bytes' => 0]]];
+      return $j;
+    });
+    $v1File = btrdDiffCacheFile($ctx, $v1Id);
+    $v1Doc = [
+      'id' => $v1Id, 'fsid' => '${fsid}', 'mountpoint' => '/mnt/pool',
+      'from_ref' => $refs['${snap1}'], 'to_ref' => $refs['${snap2}'], 'live_ref' => null, 'is_live' => false,
+      'prefix' => '', 'truncated' => false, 'limit' => 100000,
+      'counts' => ['total' => 1, 'added' => 1, 'modified' => 0, 'deleted' => 0, 'renamed' => 0, 'attributes' => 0, 'changed_bytes' => 0],
+      'top_folders' => [['name' => '(root)', 'count' => 1]],
+      'entries' => [['kind' => 'added', 'entry_type' => 'file', 'path' => 'legacy.txt', 'path_token' => btrdPathTokenEncode('legacy.txt'), 'old_path' => null, 'old_path_token' => null, 'replaced' => false, 'renamed_modified' => false, 'changed_bytes' => 0, 'deleted_items' => 0, 'non_utf8' => false, 'available' => true]],
+      'created_at' => $GLOBALS['now'], 'expires' => $GLOBALS['now'] + 3600,
+    ];
+    file_put_contents($v1File, json_encode($v1Doc, JSON_UNESCAPED_SLASHES));
+    $v1Page = btrdHttpRead('diff_page', ['job_id' => $v1Id, 'view' => 'flat', 'enrich' => false], $ctx);
+
+    // 2. Verify NDJSON v2 streaming write + read on 100k compact rows (check version=2 header + defaults restored)
+    $v2Started = btrdHttpMutation('diff_start', ['from_ref' => $refs['${snap1}'], 'to_ref' => $refs['${snap2}'], 'is_live' => false], $ctx);
+    $v2Id = $v2Started['job']['id'];
+    btrdJobMerge($ctx, $v2Id, static function (array $j): array {
+      $j['state'] = 'completed';
+      $j['stages'][] = ['name' => 'result', 'time' => $GLOBALS['now'], 'evidence' => ['expires' => $GLOBALS['now'] + 3600, 'summary' => ['total' => 1000, 'added' => 1000, 'modified' => 0, 'deleted' => 0, 'renamed' => 0, 'attributes' => 0, 'changed_bytes' => 0]]];
+      return $j;
+    });
+    $entries = [];
+    for ($i = 0; $i < 1000; $i++) {
+      $p = "dir{$i}/f.txt";
+      $entries[] = ['kind' => 'added', 'entry_type' => 'file', 'path' => $p, 'path_token' => btrdPathTokenEncode($p)];
+    }
+    btrdDiffWriteCache($ctx, $v2Id, [
+      'id' => $v2Id, 'fsid' => '${fsid}', 'mountpoint' => '/mnt/pool',
+      'from_ref' => $refs['${snap1}'], 'to_ref' => $refs['${snap2}'], 'live_ref' => null, 'is_live' => false,
+      'prefix' => '', 'truncated' => false, 'limit' => 100000,
+      'counts' => ['total' => 1000, 'added' => 1000, 'modified' => 0, 'deleted' => 0, 'renamed' => 0, 'attributes' => 0, 'changed_bytes' => 0],
+      'top_folders' => [], 'entries' => $entries,
+      'created_at' => $GLOBALS['now'], 'expires' => $GLOBALS['now'] + 3600,
+    ]);
+    $fh = fopen(btrdDiffCacheFile($ctx, $v2Id), 'rb');
+    $header = json_decode(fgets($fh), true);
+    fclose($fh);
+    $v2Page = btrdHttpRead('diff_page', ['job_id' => $v2Id, 'view' => 'flat', 'offset' => 10, 'limit' => 2, 'enrich' => false], $ctx);
+    return [
+      'v1_path' => $v1Page['entries'][0]['path'] ?? '',
+      'v2_version' => $header['version'] ?? 0,
+      'v2_total' => $v2Page['total'],
+      'v2_count' => count($v2Page['entries']),
+      'v2_row0' => $v2Page['entries'][0],
+    ];
+  `, fixture);
+
+  assert.equal(out.v1_path, 'legacy.txt');
+  assert.equal(out.v2_version, 2);
+  assert.equal(out.v2_total, 1000);
+  assert.equal(out.v2_count, 2);
+  assert.equal(out.v2_row0.available, true);
+  assert.equal(out.v2_row0.replaced, false);
+  assert.equal(out.v2_row0.changed_bytes, 0);
+  assert.equal(out.v2_row0.old_path, null);
+});

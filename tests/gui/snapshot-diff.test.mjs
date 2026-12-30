@@ -291,3 +291,101 @@ test("BTRFS Diff hides sleeping HDD unread card when showing cached diff and sur
     view.dom.window.close();
   }
 });
+
+test("Diff uses old_path_token for modified file in renamed folder, hides Download for unknown attributes, and guards missing original subvolume", async () => {
+  const inv = diffInventory();
+  const fs = inv.filesystems[0];
+  const snap1 = fs.subvolumes.find((s) => s.ref.uuid === "c");
+  const snap2 = fs.subvolumes.find((s) => s.ref.uuid === "c2");
+  // Remove original parent subvolume link so rollbackTarget() returns null (missing original)
+  snap1.parent_uuid = "missing-parent-uuid";
+  const calls = [];
+  const diffJob = {
+    id: "jdiff_edge",
+    type: "diff",
+    state: "completed",
+    created: 1766318400,
+    started_at: 1766318401,
+    finished_at: 1766318410,
+    payload: {
+      from_ref: snap1.ref,
+      to_ref: snap2.ref,
+      is_live: false,
+      prefix: "",
+      from_meta: { name: snap1.name, otime: snap1.otime_sec },
+      to_meta: { name: snap2.name, otime: snap2.otime_sec },
+    },
+    evidence: { summary: { total: 3, added: 0, modified: 1, deleted: 1, renamed: 0, attributes: 1, changed_bytes: 256, truncated: false, limit: 100000 } },
+    diff: { cache_status: "ready", expires: 1766404845, is_live: false },
+    retained: [],
+  };
+
+  const view = setup(inv, (action, payload) => {
+    calls.push({ action, payload });
+    if (action === "jobs") return [diffJob];
+    if (action === "diff_info") {
+      return {
+        fsid: fs.fsid, is_live: false, swapped: false,
+        from_ref: payload.from_ref, to_ref: payload.to_ref || null,
+        from_meta: { name: snap1.name, otime: snap1.otime_sec, ref: snap1.ref },
+        to_meta: { name: snap2.name, otime: snap2.otime_sec, ref: snap2.ref },
+        nested_subvolumes: [], reusable_job: null,
+      };
+    }
+    if (action === "diff_page") {
+      return {
+        job: diffJob, ready: true, cache_missing: false, truncated: false, limit: 100000,
+        counts: { total: 3, added: 0, modified: 1, deleted: 1, renamed: 0, attributes: 1, changed_bytes: 256 },
+        top_folders: [{ name: "dir2", count: 1 }],
+        entries: [
+          { kind: "modified", entry_type: "file", path: "dir2/child.txt", path_token: token("dir2/child.txt"), name: "child.txt", old_path: "dir/child.txt", old_path_token: token("dir/child.txt"), changed_bytes: 256, available: true },
+          { kind: "deleted", entry_type: "file", path: "gone.txt", path_token: token("gone.txt"), name: "gone.txt", available: true },
+          { kind: "attributes", entry_type: "unknown", path: "some-folder", path_token: token("some-folder"), name: "some-folder", available: true },
+        ],
+        total: 3, path: "", view: "flat",
+      };
+    }
+    if (action === "review" && payload.action === "restore") {
+      return { token: "revtok_edge", summary: { mode: payload.mode, files: 1, bytes: 256, selection: payload.selection.path_tokens, conflicts: [], links: [], metadata: { files: 1 } } };
+    }
+  });
+  view.dom.window.document.body.append(view.root);
+  try {
+    await view.app.refresh();
+    await nav(view.doc, "Jobs");
+    await flush();
+    await click(view.doc.querySelector('[data-open-diff="jdiff_edge"]'));
+    await flush();
+    const mgr = view.doc.querySelector('[aria-label="Snapshot File Manager"]');
+
+    // attributes + entry_type === "unknown" must NOT show Download button
+    assert.equal(mgr.querySelector('[aria-label="Download some-folder"]'), null);
+
+    // Restore deleted item when original subvolume is missing: dest unselected, mode defaults to new-only, submit shows error
+    await click(mgr.querySelector('[aria-label="Restore gone.txt"]'));
+    const destSel = mgr.querySelector('[aria-label="Destination"]');
+    const modeSel = mgr.querySelector('[aria-label="Restore mode"]');
+    assert.equal(destSel.value, "", "Missing original subvolume must leave Destination unselected");
+    assert.equal(modeSel.value, "new-only", "Missing original subvolume must default to new-only even for deleted items");
+    await click(findBtn(mgr, "Review restore"));
+    assert.match(mgr.querySelector(".btrd-menu-error").textContent, /Choose a restore destination/);
+
+    // Restore modified file inside renamed folder: Version dropdown shows old path and Older sends old_path_token
+    await click(findBtn(mgr, "Close restore form"));
+    await click(mgr.querySelector('[aria-label="Restore child.txt"]'));
+    const verSel = mgr.querySelector('[aria-label="Version"]');
+    assert.match(verSel.options[0].textContent, /Old path \(dir\/child\.txt\)/);
+    verSel.value = "from";
+    verSel.dispatchEvent(new view.dom.window.Event("change"));
+    const destSel2 = mgr.querySelector('[aria-label="Destination"]');
+    destSel2.value = "b";
+    destSel2.dispatchEvent(new view.dom.window.Event("change"));
+    await click(findBtn(mgr, "Review restore"));
+    const rev = calls.find((c) => c.action === "review" && c.payload?.action === "restore");
+    assert.equal(rev?.payload?.ref?.uuid, "c");
+    assert.deepEqual([...rev?.payload?.selection?.path_tokens], [token("dir/child.txt")]);
+  } finally {
+    view.app.stop?.();
+    view.dom.window.close();
+  }
+});

@@ -802,6 +802,200 @@ sub diff_tokens {
  for(my$i=0;$i<$len;$i++){my$c=substr($line,$i,1);if($c eq'\\'&&$i+1<$len){$cur.=$c.substr($line,$i+1,1);$i++;$in=1;next;}if($c eq' '||$c eq"\t"){if($in){push@tok,$cur;$cur='';$in=0;}next;}$cur.=$c;$in=1;}
  push@tok,$cur if$in;return\@tok;
 }
+sub diff_parse_stream {
+ my($rr,$prefix_bytes,$prefix,$limit)=@_;
+ $limit=100000 if!defined($limit)||$limit<1||$limit>100000;
+ my(%objs,%kids,%del,%ofolders,%orig_map,%temp_new);my($root_prefix,$overflow)=('',0);
+ my%ocounts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);
+ my$match_pref=sub{my($path)=@_;return 1 if$prefix_bytes eq'';return$path eq$prefix_bytes||index($path,$prefix_bytes.'/')==0;};
+ my$top_of=sub{my($path)=@_;my$rest=$prefix_bytes eq''?$path:substr($path,length($prefix_bytes));$rest=~s{\A/+}{};my$s=index($rest,'/');return$s<0?'(root)':substr($rest,0,$s);};
+ my$is_temp=sub{my($p)=@_;return defined($p)&&$p=~m{(?:\A|/)o\d+-\d+-\d+\z};};
+ my$put_obj=sub{
+  my($p,$o)=@_;
+  $objs{$p}=$o;
+  my$cur=$p;
+  while(1){
+   my$sl=rindex($cur,'/');
+   my$par=$sl>0?substr($cur,0,$sl):'';
+   last if exists$kids{$par}{$cur};
+   $kids{$par}{$cur}=1;
+   last if$par eq'';
+   $cur=$par;
+  }
+ };
+ my$del_obj=sub{
+  my($p)=@_;
+  return undef unless exists$objs{$p};
+  my$o=delete$objs{$p};
+  my$cur=$p;
+  while(!exists$objs{$cur}&&!exists$kids{$cur}){
+   my$sl=rindex($cur,'/');
+   my$par=$sl>0?substr($cur,0,$sl):'';
+   if(exists$kids{$par}){
+    delete$kids{$par}{$cur};
+    delete$kids{$par}unless keys%{$kids{$par}};
+   }
+   last if$par eq'';
+   $cur=$par;
+  }
+  return$o;
+ };
+ my$utf8=sub{my($b)=@_;my$bad=0;my$disp=$b;if(!utf8::decode($disp)){$bad=1;$disp=unpack('H*',$b);}return($disp,$bad);};
+ my$resolve_orig=sub{
+  my($p)=@_;
+  return $orig_map{$p}if exists$orig_map{$p};
+  my$cur=$p;
+  while((my$sl=rindex($cur,'/'))>0){
+   my$par=substr($cur,0,$sl);
+   if(exists$orig_map{$par}){return $orig_map{$par}.substr($p,$sl);}
+   $cur=$par;
+  }
+  return $p;
+ };
+ while(my$line=<$rr>){
+  $line=~s/[\r\n]+\z//;next if$line eq''||index($line,'At subvol')==0;
+  my$tok=diff_tokens($line);next if@$tok<2;
+  my($op,$raw)=($tok->[0],$tok->[1]);my%kv;for(my$i=2;$i<@$tok;$i++){my$eq=index($tok->[$i],'=');$kv{substr($tok->[$i],0,$eq)}=substr($tok->[$i],$eq+1)if$eq>0;}
+  if($op eq'subvol'||$op eq'snapshot'){my$r=diff_unescape($raw);$r=~s{\A(?:\./)+}{};$r=~s{\A/+}{};$r=~s{/+\z}{};$root_prefix=$r if$r ne''&&index($r,'/')<0;next;}
+  my$path=diff_norm_path($raw,$root_prefix);next unless defined$path;
+  if($overflow){
+   if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink)\z/&&$is_temp->($path)){$temp_new{$path}=1;next;}
+   if($op eq'rename'){
+    my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next unless defined$dest;
+    if(delete$temp_new{$path}){
+     if($is_temp->($dest)){$temp_new{$dest}=1;}
+     elsif($match_pref->($dest)){$ocounts{added}++;$ocounts{total}++;$ofolders{$top_of->($dest)}++;}
+    }elsif($is_temp->($dest)){
+     $orig_map{$dest}=$resolve_orig->($path);
+    }else{
+     $orig_map{$dest}=$resolve_orig->($path)if keys(%orig_map)<200000;
+     if($match_pref->($dest)){$ocounts{renamed}++;$ocounts{total}++;$ofolders{$top_of->($dest)}++;}
+    }
+    next;
+   }
+   if($op eq'unlink'||$op eq'rmdir'){
+    next if delete$temp_new{$path};
+    my$orig=$resolve_orig->($path);
+    delete$orig_map{$path}if$op eq'rmdir';
+    next if$is_temp->($orig);
+    if($match_pref->($orig)){$ocounts{deleted}++;$ocounts{total}++;$ofolders{$top_of->($orig)}++;}
+    next;
+   }
+   next if$is_temp->($path);
+   next unless$match_pref->($path);my$f=$top_of->($path);
+   if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){$ocounts{added}++;$ocounts{total}++;$ofolders{$f}++;}
+   elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){$ocounts{changed_bytes}+=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;$ocounts{modified}++;$ocounts{total}++;$ofolders{$f}++;}
+   elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){$ocounts{attributes}++;$ocounts{total}++;$ofolders{$f}++;}
+   next;
+  }
+  if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){
+   my$t=$op eq'mkdir'?'directory':$op eq'symlink'?'symlink':($op eq'mknod'||$op eq'mkfifo'||$op eq'mksock')?'special':'file';
+   my$rep=exists$del{$path}?1:0;delete$del{$path}if$rep;
+   $put_obj->($path,{state=>$rep?'modified':'created',entry_type=>$t,orig_path=>$rep?$path:undef,data_changed=>$rep,attr_changed=>0,replaced=>$rep,changed_bytes=>0});
+  }elsif($op eq'rename'){
+   my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next if!defined$dest||$dest eq$path;
+   my$orig_src=$resolve_orig->($path);
+   if(exists$objs{$path}){
+    my$o=$del_obj->($path);
+    if($o->{state}ne'created'){$orig_map{$dest}=$o->{orig_path}//$orig_src;}
+    if(exists$del{$dest}){delete$del{$dest};if($o->{state}eq'created'){$o->{state}='modified';$o->{orig_path}=$dest;$o->{replaced}=1;$o->{data_changed}=1;}}
+    if($o->{state}eq'renamed'&&defined$o->{orig_path}&&$o->{orig_path}eq$dest){if($o->{data_changed}){$o->{state}='modified';$o->{orig_path}=$dest;}elsif($o->{attr_changed}){$o->{state}='attributes';$o->{orig_path}=$dest;}else{$o=undef;}}
+    $put_obj->($dest,$o)if$o;
+   }else{delete$del{$dest};$orig_map{$dest}=$orig_src;$put_obj->($dest,{state=>'renamed',entry_type=>'unknown',orig_path=>$orig_src,data_changed=>0,attr_changed=>0,replaced=>0,changed_bytes=>0});}
+   if(exists$kids{$path}){
+    my$opref=$path.'/';my$npref=$dest.'/';my@queue=keys%{$kids{$path}};my@mv;
+    while(@queue){
+     my$k=pop@queue;
+     push@queue,keys%{$kids{$k}}if exists$kids{$k};
+     push@mv,$k if exists$objs{$k};
+    }
+    $objs{$dest}{entry_type}='directory'if@mv&&exists$objs{$dest}&&$objs{$dest}{entry_type}eq'unknown';
+    my@pairs;
+    for my$k(@mv){my$c=$del_obj->($k);push@pairs,[$npref.substr($k,length($opref)),$c]if$c;}
+    for my$pair(@pairs){$put_obj->($pair->[0],$pair->[1]);}
+   }
+  }elsif($op eq'unlink'||$op eq'rmdir'){
+   my$t=$op eq'rmdir'?'directory':'file';
+   if(exists$objs{$path}){my$o=$del_obj->($path);next if$o->{state}eq'created';$del{$o->{orig_path}//$resolve_orig->($path)}={entry_type=>$t eq'directory'?'directory':$o->{entry_type}};}
+   else{$del{$resolve_orig->($path)}={entry_type=>$t};}
+  }elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){
+   my$b=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;
+   if(!exists$objs{$path}){$put_obj->($path,{state=>'modified',entry_type=>'file',orig_path=>$resolve_orig->($path),data_changed=>1,attr_changed=>0,replaced=>0,changed_bytes=>$b});}
+   else{$objs{$path}{data_changed}=1;$objs{$path}{changed_bytes}+=$b;$objs{$path}{entry_type}='file'if$objs{$path}{entry_type}eq'unknown';$objs{$path}{state}='modified'if$objs{$path}{state}eq'attributes';}
+  }elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){
+   if(!exists$objs{$path}){$put_obj->($path,{state=>'attributes',entry_type=>'unknown',orig_path=>$resolve_orig->($path),data_changed=>0,attr_changed=>1,replaced=>0,changed_bytes=>0});}
+   else{$objs{$path}{attr_changed}=1;}
+  }elsif($op eq'utimes'){$objs{$path}{attr_changed}=1 if exists$objs{$path};}
+  my$cap=$prefix eq''?$limit*2:($limit*2>200000?$limit*2:200000);
+  if(scalar(keys%objs)+scalar(keys%del)>$cap){
+   my$matched=0;for my$k(keys%del){$matched++ if$match_pref->($k);}for my$k(keys%objs){$matched++ if$match_pref->($k);}
+   if($matched>$limit){
+    $overflow=1;
+    for my$k(keys%del){next unless$match_pref->($k);$ocounts{deleted}++;$ocounts{total}++;$ofolders{$top_of->($k)}++;}
+    for my$k(keys%objs){
+     if($is_temp->($k)){$temp_new{$k}=1 if$objs{$k}{state}eq'created';next;}
+     next unless$match_pref->($k);
+     my$st=$objs{$k}{state};my$kd=$st eq'created'?'added':$st eq'renamed'?'renamed':$st eq'attributes'?'attributes':'modified';
+     $ocounts{$kd}++;$ocounts{total}++;$ocounts{changed_bytes}+=$objs{$k}{changed_bytes}||0;$ofolders{$top_of->($k)}++;
+    }
+    %objs=();%del=();%kids=();
+   }
+  }
+ }
+ if($overflow){
+  my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$ofolders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$ofolders{$b}<=>$ofolders{$a}||$a cmp$b}keys%ofolders);
+  splice(@tf,200)if@tf>200;
+  return{prefix=>$prefix,truncated=>JSON::PP::true,truncated_reason=>'count',limit=>$limit,counts=>\%ocounts,top_folders=>\@tf,entries=>[]};
+ }
+ my%counts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);my(%folders,@entries,%top_del);
+ for my$d(sort{length($a)<=>length($b)}grep{$del{$_}{entry_type}eq'directory'}keys%del){
+  my$nest=0;for my$par(keys%top_del){if(index($d,$par.'/')==0){$top_del{$par}++;$nest=1;last;}}$top_del{$d}=0 unless$nest;
+ }
+ my($est_bytes,$size_trunc,$max_json_bytes)=(0,0,36*1024*1024);
+ my$push_entry=sub{
+  my($e)=@_;return if$size_trunc;
+  my$sz=120+length($e->{path})*2+length($e->{path_token})+(defined($e->{old_path})?length($e->{old_path})*2+length($e->{old_path_token}//''):0);
+  $est_bytes+=$sz;
+  if($est_bytes>$max_json_bytes){$size_trunc=1;@entries=();return;}
+  push@entries,$e;
+ };
+ for my$k(keys%del){
+  next if$del{$k}{entry_type}eq'directory';
+  my$cov=0;for my$par(keys%top_del){if(index($k,$par.'/')==0){$top_del{$par}++;$cov=1;last;}}next if$cov;next unless$match_pref->($k);
+  my($disp,$bad)=$utf8->($k);$counts{deleted}++;$counts{total}++;$folders{$top_of->($k)}++;
+  my$e={kind=>'deleted',entry_type=>$del{$k}{entry_type},path=>$disp,path_token=>token($k)};
+  $e->{non_utf8}=JSON::PP::true if$bad;
+  $e->{available}=JSON::PP::false if$bad||$del{$k}{entry_type}eq'special';
+  $push_entry->($e);
+ }
+ for my$d(keys%top_del){
+  next unless$match_pref->($d);my($disp,$bad)=$utf8->($d);$counts{deleted}++;$counts{total}++;$folders{$top_of->($d)}++;
+  my$e={kind=>'deleted',entry_type=>'directory',path=>$disp,path_token=>token($d)};
+  $e->{deleted_items}=$top_del{$d}if$top_del{$d}>0;
+  $e->{non_utf8}=JSON::PP::true if$bad;
+  $e->{available}=JSON::PP::false if$bad;
+  $push_entry->($e);
+ }
+ for my$k(keys%objs){
+  next unless$match_pref->($k);next if$is_temp->($k);
+  my$o=$objs{$k};my$kd=$o->{state}eq'created'?'added':$o->{state}eq'renamed'?'renamed':$o->{state}eq'attributes'?'attributes':'modified';
+  my($disp,$bad)=$utf8->($k);my($odisp,$otok,$obad)=(undef,undef,0);
+  if(defined$o->{orig_path}&&$o->{orig_path}ne''&&$o->{orig_path}ne$k){($odisp,$obad)=$utf8->($o->{orig_path});$otok=token($o->{orig_path});}
+  my$non=$bad||$obad;$counts{$kd}++;$counts{total}++;$counts{changed_bytes}+=$o->{changed_bytes}||0;$folders{$top_of->($k)}++;
+  my$e={kind=>$kd,entry_type=>$o->{entry_type},path=>$disp,path_token=>token($k)};
+  if(defined$odisp){$e->{old_path}=$odisp;$e->{old_path_token}=$otok;}
+  $e->{replaced}=JSON::PP::true if$o->{replaced};
+  $e->{renamed_modified}=JSON::PP::true if$kd eq'renamed'&&$o->{data_changed};
+  $e->{changed_bytes}=$o->{changed_bytes}if($o->{changed_bytes}//0)>0;
+  $e->{non_utf8}=JSON::PP::true if$non;
+  $e->{available}=JSON::PP::false if$non||$o->{entry_type}eq'special';
+  $push_entry->($e);
+ }
+ my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$folders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$folders{$b}<=>$folders{$a}||$a cmp$b}keys%folders);splice(@tf,200)if@tf>200;
+ my$trunc=($counts{total}>$limit||$size_trunc)?1:0;@entries=$trunc?():sort{$a->{path}cmp$b->{path}}@entries;
+ my$trunc_reason=$counts{total}>$limit?'count':($size_trunc?'size':undef);
+ return{prefix=>$prefix,truncated=>$trunc?JSON::PP::true:JSON::PP::false,truncated_reason=>$trunc_reason,limit=>$limit,counts=>\%counts,top_folders=>\@tf,entries=>\@entries};
+}
 sub cmd_file_diff {
  my($fs_fh,$p)=@_;
  my$fs_alias=$p->{filesystem_alias}//'source/0';
@@ -835,121 +1029,12 @@ sub cmd_file_diff {
  my$recv_pid=fork();fail('NATIVE_FAILED','Cannot fork btrfs receive')unless defined$recv_pid;
  if(!$recv_pid){close$sw;close$rr;open(STDIN,'<&',$sr)or _exit(125);open(STDOUT,'>&',$rw)or _exit(125);open(STDERR,'>&',$ew)or _exit(125);close$sr;close$rw;close$ew;exec('/tools/btrfs-real','receive','--dump')or _exit(127);}
  close$sr;close$sw;close$rw;
- my(%objs,%del,%ofolders,%orig_map);my($root_prefix,$overflow)=('',0);
- my%ocounts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);
- my$match_pref=sub{my($path)=@_;return 1 if$prefix_bytes eq'';return$path eq$prefix_bytes||index($path,$prefix_bytes.'/')==0;};
- my$top_of=sub{my($path)=@_;my$rest=$prefix_bytes eq''?$path:substr($path,length($prefix_bytes));$rest=~s{\A/+}{};my$s=index($rest,'/');return$s<0?'(root)':substr($rest,0,$s);};
- my$utf8=sub{my($b)=@_;my$bad=0;my$disp=$b;if(!utf8::decode($disp)){$bad=1;$disp=unpack('H*',$b);}return($disp,$bad);};
- my$resolve_orig=sub{
-  my($p)=@_;
-  return $orig_map{$p}if exists$orig_map{$p};
-  my$cur=$p;
-  while((my$sl=rindex($cur,'/'))>0){
-   my$par=substr($cur,0,$sl);
-   if(exists$orig_map{$par}){return $orig_map{$par}.substr($p,$sl);}
-   $cur=$par;
-  }
-  return $p;
- };
- while(my$line=<$rr>){
-  $line=~s/[\r\n]+\z//;next if$line eq''||index($line,'At subvol')==0;
-  my$tok=diff_tokens($line);next if@$tok<2;
-  my($op,$raw)=($tok->[0],$tok->[1]);my%kv;for(my$i=2;$i<@$tok;$i++){my$eq=index($tok->[$i],'=');$kv{substr($tok->[$i],0,$eq)}=substr($tok->[$i],$eq+1)if$eq>0;}
-  if($op eq'subvol'||$op eq'snapshot'){my$r=diff_unescape($raw);$r=~s{\A(?:\./)+}{};$r=~s{\A/+}{};$r=~s{/+\z}{};$root_prefix=$r if$r ne''&&index($r,'/')<0;next;}
-  my$path=diff_norm_path($raw,$root_prefix);next unless defined$path;
-  if($overflow){
-   if($op eq'rename'){my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next unless defined$dest&&$match_pref->($dest);$ocounts{renamed}++;$ocounts{total}++;$ofolders{$top_of->($dest)}++;next;}
-   next if$op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink)\z/&&$path=~/\Ao\d+-\d+-\d+\z/;
-   next unless$match_pref->($path);my$f=$top_of->($path);
-   if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){$ocounts{added}++;$ocounts{total}++;$ofolders{$f}++;}
-   elsif($op eq'unlink'||$op eq'rmdir'){$ocounts{deleted}++;$ocounts{total}++;$ofolders{$f}++;}
-   elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){$ocounts{changed_bytes}+=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;$ocounts{modified}++;$ocounts{total}++;$ofolders{$f}++;}
-   elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){$ocounts{attributes}++;$ocounts{total}++;$ofolders{$f}++;}
-   next;
-  }
-  if($op=~/\A(?:mkfile|mkdir|mknod|mkfifo|mksock|symlink|link)\z/){
-   my$t=$op eq'mkdir'?'directory':$op eq'symlink'?'symlink':($op eq'mknod'||$op eq'mkfifo'||$op eq'mksock')?'special':'file';
-   my$rep=exists$del{$path}?1:0;delete$del{$path}if$rep;
-   $objs{$path}={state=>$rep?'modified':'created',entry_type=>$t,orig_path=>$rep?$path:undef,data_changed=>$rep,attr_changed=>0,replaced=>$rep,changed_bytes=>0};
-  }elsif($op eq'rename'){
-   my$dest=defined$kv{dest}?diff_norm_path($kv{dest},$root_prefix):undef;next if!defined$dest||$dest eq$path;
-   my$orig_src=$resolve_orig->($path);
-   if(exists$objs{$path}){
-    my$o=delete$objs{$path};
-    if($o->{state}ne'created'){$orig_map{$dest}=$o->{orig_path}//$orig_src;}
-    if(exists$del{$dest}){delete$del{$dest};if($o->{state}eq'created'){$o->{state}='modified';$o->{orig_path}=$dest;$o->{replaced}=1;$o->{data_changed}=1;}}
-    if($o->{state}eq'renamed'&&defined$o->{orig_path}&&$o->{orig_path}eq$dest){if($o->{data_changed}){$o->{state}='modified';$o->{orig_path}=$dest;}elsif($o->{attr_changed}){$o->{state}='attributes';$o->{orig_path}=$dest;}else{$o=undef;}}
-    $objs{$dest}=$o if$o;
-   }else{delete$del{$dest};$orig_map{$dest}=$orig_src;$objs{$dest}={state=>'renamed',entry_type=>'unknown',orig_path=>$orig_src,data_changed=>0,attr_changed=>0,replaced=>0,changed_bytes=>0};}
-   my$opref=$path.'/';my$npref=$dest.'/';my@mv=grep{index($_,$opref)==0}keys%objs;
-   $objs{$dest}{entry_type}='directory'if@mv&&exists$objs{$dest}&&$objs{$dest}{entry_type}eq'unknown';
-   for my$k(@mv){my$c=delete$objs{$k};$objs{$npref.substr($k,length($opref))}=$c;}
-  }elsif($op eq'unlink'||$op eq'rmdir'){
-   my$t=$op eq'rmdir'?'directory':'file';
-   if(exists$objs{$path}){my$o=delete$objs{$path};next if$o->{state}eq'created';$del{$o->{orig_path}//$resolve_orig->($path)}={entry_type=>$t eq'directory'?'directory':$o->{entry_type}};}
-   else{$del{$resolve_orig->($path)}={entry_type=>$t};}
-  }elsif($op=~/\A(?:write|update_extent|clone|truncate)\z/){
-   my$b=($kv{len}//'')=~/\A\d+\z/?int($kv{len}):0;
-   if(!exists$objs{$path}){$objs{$path}={state=>'modified',entry_type=>'file',orig_path=>$path,data_changed=>1,attr_changed=>0,replaced=>0,changed_bytes=>$b};}
-   else{$objs{$path}{data_changed}=1;$objs{$path}{changed_bytes}+=$b;$objs{$path}{entry_type}='file'if$objs{$path}{entry_type}eq'unknown';$objs{$path}{state}='modified'if$objs{$path}{state}eq'attributes';}
-  }elsif($op=~/\A(?:chmod|chown|set_xattr|remove_xattr|chattr)\z/){
-   if(!exists$objs{$path}){$objs{$path}={state=>'attributes',entry_type=>'file',orig_path=>$path,data_changed=>0,attr_changed=>1,replaced=>0,changed_bytes=>0};}
-   else{$objs{$path}{attr_changed}=1;}
-  }elsif($op eq'utimes'){$objs{$path}{attr_changed}=1 if exists$objs{$path};}
-  my$cap=$prefix eq''?$limit*2:($limit*2>200000?$limit*2:200000);
-  if(scalar(keys%objs)+scalar(keys%del)>$cap){
-   my$matched=0;for my$k(keys%del){$matched++ if$match_pref->($k);}for my$k(keys%objs){$matched++ if$match_pref->($k);}
-   if($matched>$limit){
-    $overflow=1;
-    for my$k(keys%del){next unless$match_pref->($k);$ocounts{deleted}++;$ocounts{total}++;$ofolders{$top_of->($k)}++;}
-    for my$k(keys%objs){next unless$match_pref->($k);my$st=$objs{$k}{state};my$kd=$st eq'created'?'added':$st eq'renamed'?'renamed':$st eq'attributes'?'attributes':'modified';$ocounts{$kd}++;$ocounts{total}++;$ocounts{changed_bytes}+=$objs{$k}{changed_bytes}||0;$ofolders{$top_of->($k)}++;}
-    %objs=();%del=();
-   }
-  }
- }
+ my$res=diff_parse_stream($rr,$prefix_bytes,$prefix,$limit);
  close$rr;
  waitpid($recv_pid,0);my$rc=$?;waitpid($send_pid,0);my$sc=$?;
  my$err_msg='';seek($ew,0,0);sysread($ew,$err_msg,4096);close$ew;$err_msg=~s/\s+/ /g;$err_msg=~s/\A | \z//g;
  fail('NATIVE_FAILED','btrfs send/receive diff failed'.($err_msg ne''?': '.$err_msg:''))if$sc||$rc;
- if($overflow){
-  my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$ofolders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$ofolders{$b}<=>$ofolders{$a}||$a cmp$b}keys%ofolders);
-  splice(@tf,200)if@tf>200;
-  return{prefix=>$prefix,truncated=>JSON::PP::true,truncated_reason=>'count',limit=>$limit,counts=>\%ocounts,top_folders=>\@tf,entries=>[]};
- }
- my%counts=(total=>0,added=>0,modified=>0,deleted=>0,renamed=>0,attributes=>0,changed_bytes=>0);my(%folders,@entries,%top_del);
- for my$d(sort{length($a)<=>length($b)}grep{$del{$_}{entry_type}eq'directory'}keys%del){
-  my$nest=0;for my$par(keys%top_del){if(index($d,$par.'/')==0){$top_del{$par}++;$nest=1;last;}}$top_del{$d}=0 unless$nest;
- }
- my($est_bytes,$size_trunc,$max_json_bytes)=(0,0,36*1024*1024);
- my$push_entry=sub{
-  my($e)=@_;return if$size_trunc;
-  my$sz=260+length($e->{path})*2+length($e->{path_token})+(defined($e->{old_path})?length($e->{old_path})*2+length($e->{old_path_token}//''):0);
-  $est_bytes+=$sz;
-  if($est_bytes>$max_json_bytes){$size_trunc=1;@entries=();return;}
-  push@entries,$e;
- };
- for my$k(keys%del){
-  next if$del{$k}{entry_type}eq'directory';
-  my$cov=0;for my$par(keys%top_del){if(index($k,$par.'/')==0){$top_del{$par}++;$cov=1;last;}}next if$cov;next unless$match_pref->($k);
-  my($disp,$bad)=$utf8->($k);$counts{deleted}++;$counts{total}++;$folders{$top_of->($k)}++;
-  $push_entry->({kind=>'deleted',entry_type=>$del{$k}{entry_type},path=>$disp,path_token=>token($k),old_path=>undef,old_path_token=>undef,replaced=>JSON::PP::false,renamed_modified=>JSON::PP::false,changed_bytes=>0,deleted_items=>0,non_utf8=>$bad?JSON::PP::true:JSON::PP::false,available=>(!$bad&&$del{$k}{entry_type}ne'special')?JSON::PP::true:JSON::PP::false});
- }
- for my$d(keys%top_del){
-  next unless$match_pref->($d);my($disp,$bad)=$utf8->($d);$counts{deleted}++;$counts{total}++;$folders{$top_of->($d)}++;
-  $push_entry->({kind=>'deleted',entry_type=>'directory',path=>$disp,path_token=>token($d),old_path=>undef,old_path_token=>undef,replaced=>JSON::PP::false,renamed_modified=>JSON::PP::false,changed_bytes=>0,deleted_items=>$top_del{$d},non_utf8=>$bad?JSON::PP::true:JSON::PP::false,available=>!$bad?JSON::PP::true:JSON::PP::false});
- }
- for my$k(keys%objs){
-  next unless$match_pref->($k);my$base=$k;$base=~s{\A.*/}{};next if$base=~/\Ao\d+-\d+-\d+\z/;
-  my$o=$objs{$k};my$kd=$o->{state}eq'created'?'added':$o->{state}eq'renamed'?'renamed':$o->{state}eq'attributes'?'attributes':'modified';
-  my($disp,$bad)=$utf8->($k);my($odisp,$otok,$obad)=(undef,undef,0);
-  if($kd eq'renamed'&&defined$o->{orig_path}&&$o->{orig_path}ne''&&$o->{orig_path}ne$k){($odisp,$obad)=$utf8->($o->{orig_path});$otok=token($o->{orig_path});}
-  my$non=$bad||$obad;$counts{$kd}++;$counts{total}++;$counts{changed_bytes}+=$o->{changed_bytes}||0;$folders{$top_of->($k)}++;
-  $push_entry->({kind=>$kd,entry_type=>$o->{entry_type},path=>$disp,path_token=>token($k),old_path=>$odisp,old_path_token=>$otok,replaced=>$o->{replaced}?JSON::PP::true:JSON::PP::false,renamed_modified=>($kd eq'renamed'&&$o->{data_changed})?JSON::PP::true:JSON::PP::false,changed_bytes=>$o->{changed_bytes}||0,deleted_items=>0,non_utf8=>$non?JSON::PP::true:JSON::PP::false,available=>(!$non&&$o->{entry_type}ne'special')?JSON::PP::true:JSON::PP::false});
- }
- my@tf=map{my($fn,$bad)=$utf8->($_);{name=>$fn,count=>$folders{$_},non_utf8=>$bad?JSON::PP::true:JSON::PP::false}}(sort{$folders{$b}<=>$folders{$a}||$a cmp$b}keys%folders);splice(@tf,200)if@tf>200;
- my$trunc=($counts{total}>$limit||$size_trunc)?1:0;@entries=$trunc?():sort{$a->{path}cmp$b->{path}}@entries;
- my$trunc_reason=$counts{total}>$limit?'count':($size_trunc?'size':undef);
- return{prefix=>$prefix,truncated=>$trunc?JSON::PP::true:JSON::PP::false,truncated_reason=>$trunc_reason,limit=>$limit,counts=>\%counts,top_folders=>\@tf,entries=>\@entries};
+ return$res;
 }
 sub cleanup_diff_stage {
  my($p)=@_;

@@ -113,12 +113,63 @@ function btrdDiffParserInit(string $prefix = '', int $limit = BTRD_DIFF_ENTRY_LI
         'limit' => max(1, $limit),
         'root_prefix' => '',
         'objects' => [],     // current_path => object state
-        'deleted' => [],     // path => ['entry_type' => ..., 'raw' => path]
+        'kids' => [],        // parent_dir => [child_path => true]
+        'deleted' => [],     // path => ['entry_type' => ...]
         'orig_map' => [],    // renamed/temp dir path => original path in from-snapshot
+        'temp_new' => [],    // newly created temp paths in overflow mode
         'overflow' => false,
         'overflow_counts' => ['total' => 0, 'added' => 0, 'modified' => 0, 'deleted' => 0, 'renamed' => 0, 'attributes' => 0, 'changed_bytes' => 0],
         'overflow_folders' => [],
     ];
+}
+
+function btrdDiffIsTempPath(string $path): bool {
+    return preg_match('~(?:^|/)o[0-9]+-[0-9]+-[0-9]+$~D', $path) === 1;
+}
+
+function btrdDiffParentOf(string $path): string {
+    $sl = strrpos($path, '/');
+    return ($sl === false || $sl === 0) ? '' : substr($path, 0, $sl);
+}
+
+function btrdDiffPutObj(array &$state, string $path, array $obj): void {
+    $state['objects'][$path] = $obj;
+    $cur = $path;
+    while (true) {
+        $par = btrdDiffParentOf($cur);
+        if (isset($state['kids'][$par][$cur])) break;
+        $state['kids'][$par][$cur] = true;
+        if ($par === '') break;
+        $cur = $par;
+    }
+}
+
+function btrdDiffDelObj(array &$state, string $path): ?array {
+    if (!isset($state['objects'][$path])) return null;
+    $obj = $state['objects'][$path];
+    unset($state['objects'][$path]);
+    $cur = $path;
+    while (!isset($state['objects'][$cur]) && !isset($state['kids'][$cur])) {
+        $par = btrdDiffParentOf($cur);
+        if (isset($state['kids'][$par])) {
+            unset($state['kids'][$par][$cur]);
+            if (!$state['kids'][$par]) unset($state['kids'][$par]);
+        }
+        if ($par === '') break;
+        $cur = $par;
+    }
+    return $obj;
+}
+
+function btrdDiffResolveOrig(array &$state, string $p): string {
+    if (isset($state['orig_map'][$p])) return $state['orig_map'][$p];
+    $cur = $p;
+    while (($sl = strrpos($cur, '/')) !== false && $sl > 0) {
+        $par = substr($cur, 0, $sl);
+        if (isset($state['orig_map'][$par])) return $state['orig_map'][$par].substr($p, $sl);
+        $cur = $par;
+    }
+    return $p;
 }
 
 function btrdDiffPathMatchesPrefix(string $path, string $prefix): bool {
@@ -162,29 +213,61 @@ function btrdDiffParserFeed(array &$state, string $line): void {
 
     // Fast bounded accounting once entry limit is exceeded
     if ($state['overflow']) {
+        if (in_array($op, ['mkfile', 'mkdir', 'mknod', 'mkfifo', 'mksock', 'symlink'], true)
+            && btrdDiffIsTempPath($path)) {
+            $state['temp_new'][$path] = true;
+            return;
+        }
         if ($op === 'rename') {
             $destRaw = $kv['dest'] ?? '';
             $dest = $destRaw !== '' ? btrdDiffNormalizePath($destRaw, $state['root_prefix']) : null;
-            if ($dest !== null && btrdDiffPathMatchesPrefix($dest, $state['prefix'])) {
-                $state['overflow_counts']['renamed']++;
+            if ($dest === null) return;
+            if (isset($state['temp_new'][$path])) {
+                unset($state['temp_new'][$path]);
+                if (btrdDiffIsTempPath($dest)) {
+                    $state['temp_new'][$dest] = true;
+                } elseif (btrdDiffPathMatchesPrefix($dest, $state['prefix'])) {
+                    $state['overflow_counts']['added']++;
+                    $state['overflow_counts']['total']++;
+                    $f = btrdDiffTopFolderOf($dest, $state['prefix']);
+                    $state['overflow_folders'][$f] = ($state['overflow_folders'][$f] ?? 0) + 1;
+                }
+            } elseif (btrdDiffIsTempPath($dest)) {
+                $state['orig_map'][$dest] = btrdDiffResolveOrig($state, $path);
+            } else {
+                if (count($state['orig_map']) < 200000) {
+                    $state['orig_map'][$dest] = btrdDiffResolveOrig($state, $path);
+                }
+                if (btrdDiffPathMatchesPrefix($dest, $state['prefix'])) {
+                    $state['overflow_counts']['renamed']++;
+                    $state['overflow_counts']['total']++;
+                    $f = btrdDiffTopFolderOf($dest, $state['prefix']);
+                    $state['overflow_folders'][$f] = ($state['overflow_folders'][$f] ?? 0) + 1;
+                }
+            }
+            return;
+        }
+        if ($op === 'unlink' || $op === 'rmdir') {
+            if (isset($state['temp_new'][$path])) {
+                unset($state['temp_new'][$path]);
+                return;
+            }
+            $orig = btrdDiffResolveOrig($state, $path);
+            if ($op === 'rmdir') unset($state['orig_map'][$path]);
+            if (btrdDiffIsTempPath($orig)) return;
+            if (btrdDiffPathMatchesPrefix($orig, $state['prefix'])) {
+                $state['overflow_counts']['deleted']++;
                 $state['overflow_counts']['total']++;
-                $f = btrdDiffTopFolderOf($dest, $state['prefix']);
+                $f = btrdDiffTopFolderOf($orig, $state['prefix']);
                 $state['overflow_folders'][$f] = ($state['overflow_folders'][$f] ?? 0) + 1;
             }
             return;
         }
-        if (in_array($op, ['mkfile', 'mkdir', 'mknod', 'mkfifo', 'mksock', 'symlink'], true)
-            && preg_match('/^o[0-9]+-[0-9]+-[0-9]+$/D', $path) === 1) {
-            return;
-        }
+        if (btrdDiffIsTempPath($path)) return;
         if (!btrdDiffPathMatchesPrefix($path, $state['prefix'])) return;
         $folder = btrdDiffTopFolderOf($path, $state['prefix']);
         if (in_array($op, ['mkfile', 'mkdir', 'mknod', 'mkfifo', 'mksock', 'symlink', 'link'], true)) {
             $state['overflow_counts']['added']++;
-            $state['overflow_counts']['total']++;
-            $state['overflow_folders'][$folder] = ($state['overflow_folders'][$folder] ?? 0) + 1;
-        } elseif (in_array($op, ['unlink', 'rmdir'], true)) {
-            $state['overflow_counts']['deleted']++;
             $state['overflow_counts']['total']++;
             $state['overflow_folders'][$folder] = ($state['overflow_folders'][$folder] ?? 0) + 1;
         } elseif (in_array($op, ['write', 'update_extent', 'clone', 'truncate'], true)) {
@@ -211,7 +294,7 @@ function btrdDiffParserFeed(array &$state, string $line): void {
         };
         $replaced = isset($state['deleted'][$path]);
         if ($replaced) unset($state['deleted'][$path]);
-        $state['objects'][$path] = [
+        btrdDiffPutObj($state, $path, [
             'state' => $replaced ? 'modified' : 'created',
             'entry_type' => $type,
             'orig_path' => $replaced ? $path : null,
@@ -219,26 +302,15 @@ function btrdDiffParserFeed(array &$state, string $line): void {
             'attr_changed' => false,
             'replaced' => $replaced,
             'changed_bytes' => 0,
-        ];
+        ]);
     } elseif ($op === 'rename') {
         $destRaw = $kv['dest'] ?? '';
         $dest = $destRaw !== '' ? btrdDiffNormalizePath($destRaw, $state['root_prefix']) : null;
         if ($dest === null || $dest === $path) return;
 
-        $resolveOrig = static function (string $p) use (&$state): string {
-            if (isset($state['orig_map'][$p])) return $state['orig_map'][$p];
-            $cur = $p;
-            while (($sl = strrpos($cur, '/')) !== false && $sl > 0) {
-                $par = substr($cur, 0, $sl);
-                if (isset($state['orig_map'][$par])) return $state['orig_map'][$par].substr($p, $sl);
-                $cur = $par;
-            }
-            return $p;
-        };
-        $origSrc = $resolveOrig($path);
-        $obj = $state['objects'][$path] ?? null;
+        $origSrc = btrdDiffResolveOrig($state, $path);
+        $obj = btrdDiffDelObj($state, $path);
         if ($obj !== null) {
-            unset($state['objects'][$path]);
             if ($obj['state'] !== 'created') {
                 $state['orig_map'][$dest] = $obj['orig_path'] ?? $origSrc;
             }
@@ -266,7 +338,7 @@ function btrdDiffParserFeed(array &$state, string $line): void {
                 }
             }
             if ($obj !== null) {
-                $state['objects'][$dest] = $obj;
+                btrdDiffPutObj($state, $dest, $obj);
             }
         } else {
             // Pre-existing object renamed (type is not known from `rename` alone until data ops or browse enrichment)
@@ -274,7 +346,7 @@ function btrdDiffParserFeed(array &$state, string $line): void {
                 unset($state['deleted'][$dest]);
             }
             $state['orig_map'][$dest] = $origSrc;
-            $state['objects'][$dest] = [
+            btrdDiffPutObj($state, $dest, [
                 'state' => 'renamed',
                 'entry_type' => 'unknown',
                 'orig_path' => $origSrc,
@@ -282,60 +354,59 @@ function btrdDiffParserFeed(array &$state, string $line): void {
                 'attr_changed' => false,
                 'replaced' => false,
                 'changed_bytes' => 0,
-            ];
+            ]);
         }
 
-        // Rebase any already-tracked child entries under a renamed directory
-        $oldPrefix = $path.'/';
-        $newPrefix = $dest.'/';
-        $toMove = [];
-        foreach ($state['objects'] as $k => $child) {
-            if (str_starts_with($k, $oldPrefix)) $toMove[$k] = $child;
-        }
-        if ($toMove && isset($state['objects'][$dest]) && $state['objects'][$dest]['entry_type'] === 'unknown') {
-            $state['objects'][$dest]['entry_type'] = 'directory';
-        }
-        foreach ($toMove as $k => $child) {
-            unset($state['objects'][$k]);
-            $newKey = $newPrefix.substr($k, strlen($oldPrefix));
-            $state['objects'][$newKey] = $child;
+        // Rebase any already-tracked child entries under a renamed directory using parent->children index
+        if (isset($state['kids'][$path])) {
+            $oldPrefix = $path.'/';
+            $newPrefix = $dest.'/';
+            $queue = array_keys($state['kids'][$path]);
+            $mv = [];
+            while ($queue) {
+                $k = array_pop($queue);
+                if (isset($state['kids'][$k])) {
+                    foreach ($state['kids'][$k] as $childKey => $_) $queue[] = $childKey;
+                }
+                if (isset($state['objects'][$k])) $mv[] = $k;
+            }
+            if ($mv && isset($state['objects'][$dest]) && $state['objects'][$dest]['entry_type'] === 'unknown') {
+                $state['objects'][$dest]['entry_type'] = 'directory';
+            }
+            $pairs = [];
+            foreach ($mv as $k) {
+                $child = btrdDiffDelObj($state, $k);
+                if ($child !== null) $pairs[] = [$newPrefix.substr($k, strlen($oldPrefix)), $child];
+            }
+            foreach ($pairs as [$newKey, $child]) {
+                btrdDiffPutObj($state, $newKey, $child);
+            }
         }
     } elseif ($op === 'unlink' || $op === 'rmdir') {
         $type = $op === 'rmdir' ? 'directory' : 'file';
-        $resolveOrig = static function (string $p) use (&$state): string {
-            if (isset($state['orig_map'][$p])) return $state['orig_map'][$p];
-            $cur = $p;
-            while (($sl = strrpos($cur, '/')) !== false && $sl > 0) {
-                $par = substr($cur, 0, $sl);
-                if (isset($state['orig_map'][$par])) return $state['orig_map'][$par].substr($p, $sl);
-                $cur = $par;
-            }
-            return $p;
-        };
         if (isset($state['objects'][$path])) {
-            $existing = $state['objects'][$path];
-            unset($state['objects'][$path]);
+            $existing = btrdDiffDelObj($state, $path);
             if ($existing['state'] === 'created') {
                 // Created and removed within the same diff => net no-op
                 return;
             }
-            $orig = $existing['orig_path'] ?? $resolveOrig($path);
+            $orig = $existing['orig_path'] ?? btrdDiffResolveOrig($state, $path);
             $state['deleted'][$orig] = ['entry_type' => $type === 'directory' ? 'directory' : $existing['entry_type']];
         } else {
-            $state['deleted'][$resolveOrig($path)] = ['entry_type' => $type];
+            $state['deleted'][btrdDiffResolveOrig($state, $path)] = ['entry_type' => $type];
         }
     } elseif (in_array($op, ['write', 'update_extent', 'clone', 'truncate'], true)) {
         $bytes = isset($kv['len']) && ctype_digit($kv['len']) ? (int)$kv['len'] : 0;
         if (!isset($state['objects'][$path])) {
-            $state['objects'][$path] = [
+            btrdDiffPutObj($state, $path, [
                 'state' => 'modified',
                 'entry_type' => 'file',
-                'orig_path' => $path,
+                'orig_path' => btrdDiffResolveOrig($state, $path),
                 'data_changed' => true,
                 'attr_changed' => false,
                 'replaced' => false,
                 'changed_bytes' => $bytes,
-            ];
+            ]);
         } else {
             $state['objects'][$path]['data_changed'] = true;
             $state['objects'][$path]['changed_bytes'] += $bytes;
@@ -348,15 +419,15 @@ function btrdDiffParserFeed(array &$state, string $line): void {
         }
     } elseif (in_array($op, ['chmod', 'chown', 'set_xattr', 'remove_xattr', 'chattr'], true)) {
         if (!isset($state['objects'][$path])) {
-            $state['objects'][$path] = [
+            btrdDiffPutObj($state, $path, [
                 'state' => 'attributes',
-                'entry_type' => 'file',
-                'orig_path' => $path,
+                'entry_type' => 'unknown',
+                'orig_path' => btrdDiffResolveOrig($state, $path),
                 'data_changed' => false,
                 'attr_changed' => true,
                 'replaced' => false,
                 'changed_bytes' => 0,
-            ];
+            ]);
         } else {
             $state['objects'][$path]['attr_changed'] = true;
         }
@@ -380,8 +451,14 @@ function btrdDiffParserFeed(array &$state, string $line): void {
             foreach ($partial['top_folders'] as $f) {
                 $state['overflow_folders'][$f['name']] = $f['count'];
             }
+            foreach ($state['objects'] as $k => $obj) {
+                if (btrdDiffIsTempPath($k) && ($obj['state'] ?? '') === 'created') {
+                    $state['temp_new'][$k] = true;
+                }
+            }
             $state['objects'] = [];
             $state['deleted'] = [];
+            $state['kids'] = [];
         }
     }
 }
@@ -487,12 +564,12 @@ function btrdDiffMaterialize(array $state, bool $enforceCap = true): array {
             default => 'modified',
         };
         // Skip noisy attribute-only on empty/temporary objects that never got named
-        if (preg_match('/^o[0-9]+-[0-9]+-[0-9]+$/D', basename($path)) === 1) continue;
+        if (btrdDiffIsTempPath($path)) continue;
         $u = btrdDiffSafeUtf8($path);
         $oldDisplay = null;
         $oldToken = null;
         $oldNonUtf8 = false;
-        if ($kind === 'renamed' && is_string($obj['orig_path']) && $obj['orig_path'] !== '' && $obj['orig_path'] !== $path) {
+        if (is_string($obj['orig_path']) && $obj['orig_path'] !== '' && $obj['orig_path'] !== $path) {
             $ou = btrdDiffSafeUtf8($obj['orig_path']);
             $oldDisplay = $ou['display'];
             $oldToken = btrdPathTokenEncode($obj['orig_path']);
@@ -584,20 +661,72 @@ function btrdDiffCacheFile(array $ctx, string $jobId): string {
     return btrdDiffCacheDirectory($ctx).'/'.$jobId.'.json';
 }
 
+function btrdDiffCompactEntry(array $entry): array {
+    $out = [
+        'kind' => $entry['kind'],
+        'entry_type' => $entry['entry_type'] ?? 'file',
+        'path' => $entry['path'],
+        'path_token' => $entry['path_token'],
+    ];
+    if (isset($entry['old_path']) && is_string($entry['old_path']) && $entry['old_path'] !== '') {
+        $out['old_path'] = $entry['old_path'];
+        if (isset($entry['old_path_token']) && is_string($entry['old_path_token']) && $entry['old_path_token'] !== '') {
+            $out['old_path_token'] = $entry['old_path_token'];
+        }
+    }
+    if (!empty($entry['replaced'])) $out['replaced'] = true;
+    if (!empty($entry['renamed_modified'])) $out['renamed_modified'] = true;
+    if (!empty($entry['changed_bytes'])) $out['changed_bytes'] = (int)$entry['changed_bytes'];
+    if (!empty($entry['deleted_items'])) $out['deleted_items'] = (int)$entry['deleted_items'];
+    if (!empty($entry['non_utf8'])) $out['non_utf8'] = true;
+    if (array_key_exists('available', $entry) && !$entry['available']) $out['available'] = false;
+    return $out;
+}
+
+function btrdDiffExpandEntry(array $entry): array {
+    return [
+        'kind' => $entry['kind'] ?? 'modified',
+        'entry_type' => $entry['entry_type'] ?? 'file',
+        'path' => (string)($entry['path'] ?? ''),
+        'path_token' => (string)($entry['path_token'] ?? ''),
+        'old_path' => isset($entry['old_path']) && is_string($entry['old_path']) && $entry['old_path'] !== '' ? $entry['old_path'] : null,
+        'old_path_token' => isset($entry['old_path_token']) && is_string($entry['old_path_token']) && $entry['old_path_token'] !== '' ? $entry['old_path_token'] : null,
+        'replaced' => !empty($entry['replaced']),
+        'renamed_modified' => !empty($entry['renamed_modified']),
+        'changed_bytes' => (int)($entry['changed_bytes'] ?? 0),
+        'deleted_items' => (int)($entry['deleted_items'] ?? 0),
+        'non_utf8' => !empty($entry['non_utf8']),
+        'available' => array_key_exists('available', $entry) ? (bool)$entry['available'] : true,
+    ];
+}
+
 function btrdDiffWriteCache(array $ctx, string $jobId, array $doc): void {
     $file = btrdDiffCacheFile($ctx, $jobId);
     $dir = dirname($file);
     $tmp = $dir.'/.'.$jobId.'.'.bin2hex(random_bytes(6)).'.tmp';
-    try {
-        $bytes = json_encode($doc, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
-    } catch (Throwable $e) {
-        btrdFail('NATIVE_FAILED', 'Unable to encode diff cache: '.$e->getMessage());
-    }
+    $entries = $doc['entries'] ?? [];
+    $header = $doc;
+    unset($header['entries']);
+    $header['version'] = 2;
+    $flags = JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR;
     $fh = @fopen($tmp, 'xb');
     if ($fh === false) btrdFail('STATE_UNAVAILABLE', 'Unable to create diff cache file');
     try {
-        if (@chmod($tmp, 0600) === false || fwrite($fh, $bytes) !== strlen($bytes) || !fflush($fh)) {
-            btrdFail('STATE_UNAVAILABLE', 'Unable to write diff cache');
+        if (@chmod($tmp, 0600) === false) {
+            btrdFail('STATE_UNAVAILABLE', 'Unable to secure diff cache file');
+        }
+        $line = json_encode($header, $flags)."\n";
+        if (fwrite($fh, $line) !== strlen($line)) {
+            btrdFail('STATE_UNAVAILABLE', 'Unable to write diff cache header');
+        }
+        foreach ($entries as $entry) {
+            $eLine = json_encode(btrdDiffCompactEntry($entry), $flags)."\n";
+            if (fwrite($fh, $eLine) !== strlen($eLine)) {
+                btrdFail('STATE_UNAVAILABLE', 'Unable to write diff cache entry');
+            }
+        }
+        if (!fflush($fh)) {
+            btrdFail('STATE_UNAVAILABLE', 'Unable to flush diff cache');
         }
         fclose($fh);
         $fh = null;
@@ -605,7 +734,8 @@ function btrdDiffWriteCache(array $ctx, string $jobId, array $doc): void {
     } catch (Throwable $e) {
         if (is_resource($fh)) @fclose($fh);
         @unlink($tmp);
-        throw $e;
+        if ($e instanceof BTRDException) throw $e;
+        btrdFail('NATIVE_FAILED', 'Unable to encode diff cache: '.$e->getMessage());
     }
 }
 
@@ -1109,8 +1239,10 @@ function btrdDiffExecute(array $ctx, array $job): array {
             'created_at' => $now,
             'expires' => $expires,
         ];
+        unset($diffReply, $data);
         btrdDiffWriteCache($ctx, $job['id'], $cacheDoc);
         $summary = $parsed['counts'] + ['truncated' => $parsed['truncated'], 'truncated_reason' => $parsed['truncated_reason'] ?? null, 'limit' => $parsed['limit']];
+        unset($cacheDoc, $parsed);
 
         // Delete temporary live snapshot immediately BEFORE returning completed so space frees right away!
         $cleanupWarning = null;
@@ -1424,65 +1556,116 @@ function btrdDiffReadPage(array $ctx, array $query): array {
     if (is_link($file) || !is_file($file)) {
         return ['job' => $job, 'diff' => btrdDiffJobMeta($ctx, $job), 'ready' => false, 'cache_missing' => true];
     }
-    $doc = json_decode((string)file_get_contents($file), true, 64, JSON_THROW_ON_ERROR);
-    if (!is_array($doc)) btrdFail('STATE_CORRUPT', 'Diff cache is unreadable');
-
-    if (!empty($doc['truncated'])) {
-        return [
-            'job' => $job,
-            'diff' => btrdDiffJobMeta($ctx, $job),
-            'ready' => true,
-            'cache_missing' => false,
-            'truncated' => true,
-            'truncated_reason' => is_string($doc['truncated_reason'] ?? null) ? $doc['truncated_reason'] : 'count',
-            'limit' => (int)($doc['limit'] ?? BTRD_DIFF_ENTRY_LIMIT),
-            'counts' => $doc['counts'] ?? [],
-            'top_folders' => $doc['top_folders'] ?? [],
-            'entries' => [],
-            'total' => 0,
-            'path' => $path,
-            'view' => $view,
-        ];
-    }
-
-    $allowedKinds = ['added' => true, 'modified' => true, 'deleted' => true, 'renamed' => true, 'attributes' => true];
-    if ($kindsCsv === 'none') {
-        $allowedKinds = [];
-    } elseif ($kindsCsv !== '') {
-        $selected = array_filter(array_map('trim', explode(',', $kindsCsv)), static fn(string $k) => isset($allowedKinds[$k]));
-        $allowedKinds = array_fill_keys($selected, true);
-    }
-
-    $q = mb_strtolower($filter, 'UTF-8');
-    $matched = [];
-    foreach ($doc['entries'] ?? [] as $entry) {
-        if (!isset($allowedKinds[$entry['kind'] ?? ''])) continue;
-        if ($q !== '') {
-            $hay = mb_strtolower((string)($entry['path'] ?? '').' '.(string)($entry['old_path'] ?? ''), 'UTF-8');
-            if (!str_contains($hay, $q)) continue;
+    $fh = @fopen($file, 'rb');
+    if ($fh === false) btrdFail('STATE_CORRUPT', 'Diff cache is unreadable');
+    try {
+        $firstLine = fgets($fh);
+        if ($firstLine === false || trim($firstLine) === '') {
+            btrdFail('STATE_CORRUPT', 'Diff cache is unreadable');
         }
-        $matched[] = $entry;
-    }
+        $doc = json_decode($firstLine, true, 64, JSON_THROW_ON_ERROR);
+        if (!is_array($doc)) btrdFail('STATE_CORRUPT', 'Diff cache is unreadable');
 
-    $rows = [];
-    if ($view === 'flat') {
-        $rows = $matched;
-    } else {
+        $isV2 = (int)($doc['version'] ?? 1) >= 2;
+        if (!$isV2) {
+            // Legacy v1 single-JSON cache: read remainder if any
+            $rest = stream_get_contents($fh);
+            fclose($fh);
+            $fh = null;
+            if ($rest !== false && $rest !== '') {
+                $doc = json_decode($firstLine.$rest, true, 64, JSON_THROW_ON_ERROR);
+                if (!is_array($doc)) btrdFail('STATE_CORRUPT', 'Diff cache is unreadable');
+            }
+        }
+
+        if (!empty($doc['truncated'])) {
+            return [
+                'job' => $job,
+                'diff' => btrdDiffJobMeta($ctx, $job),
+                'ready' => true,
+                'cache_missing' => false,
+                'truncated' => true,
+                'truncated_reason' => is_string($doc['truncated_reason'] ?? null) ? $doc['truncated_reason'] : 'count',
+                'limit' => (int)($doc['limit'] ?? BTRD_DIFF_ENTRY_LIMIT),
+                'counts' => $doc['counts'] ?? [],
+                'top_folders' => $doc['top_folders'] ?? [],
+                'entries' => [],
+                'total' => 0,
+                'path' => $path,
+                'view' => $view,
+            ];
+        }
+
+        $allowedKinds = ['added' => true, 'modified' => true, 'deleted' => true, 'renamed' => true, 'attributes' => true];
+        if ($kindsCsv === 'none') {
+            $allowedKinds = [];
+        } elseif ($kindsCsv !== '') {
+            $selected = array_filter(array_map('trim', explode(',', $kindsCsv)), static fn(string $k) => isset($allowedKinds[$k]));
+            $allowedKinds = array_fill_keys($selected, true);
+        }
+
+        $q = mb_strtolower($filter, 'UTF-8');
         $prefix = $path === '' ? '' : $path.'/';
         $subfolders = [];
         $direct = [];
-        foreach ($matched as $entry) {
-            $rel = (string)$entry['path'];
-            if ($prefix !== '' && !str_starts_with($rel, $prefix)) continue;
-            $rest = $prefix === '' ? $rel : substr($rel, strlen($prefix));
-            $slash = strpos($rest, '/');
-            if ($slash === false) {
-                $direct[] = $entry + ['name' => $rest];
-            } else {
-                $folderName = substr($rest, 0, $slash);
-                $subfolders[$folderName] = ($subfolders[$folderName] ?? 0) + 1;
+        $flatWindow = [];
+        $flatFirstPage = [];
+        $total = 0;
+
+        $consume = static function (array $entry) use (&$allowedKinds, $q, $view, $prefix, $offset, $limit, &$subfolders, &$direct, &$flatWindow, &$flatFirstPage, &$total): void {
+            if (!isset($allowedKinds[$entry['kind'] ?? ''])) return;
+            if ($q !== '') {
+                $hay = mb_strtolower((string)($entry['path'] ?? '').' '.(string)($entry['old_path'] ?? ''), 'UTF-8');
+                if (!str_contains($hay, $q)) return;
             }
+            if ($view === 'flat') {
+                if ($total < $limit) {
+                    $flatFirstPage[] = btrdDiffExpandEntry($entry);
+                }
+                if ($offset > 0 && $total >= $offset && count($flatWindow) < $limit) {
+                    $flatWindow[] = btrdDiffExpandEntry($entry);
+                }
+                $total++;
+            } else {
+                $rel = (string)($entry['path'] ?? '');
+                if ($prefix !== '' && !str_starts_with($rel, $prefix)) return;
+                $rest = $prefix === '' ? $rel : substr($rel, strlen($prefix));
+                $slash = strpos($rest, '/');
+                if ($slash === false) {
+                    $direct[] = $entry + ['name' => $rest];
+                } else {
+                    $folderName = substr($rest, 0, $slash);
+                    $subfolders[$folderName] = ($subfolders[$folderName] ?? 0) + 1;
+                }
+            }
+        };
+
+        if ($isV2) {
+            while (($line = fgets($fh)) !== false) {
+                $line = trim($line);
+                if ($line === '') continue;
+                $entry = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+                if (is_array($entry)) $consume($entry);
+            }
+        } else {
+            foreach ($doc['entries'] ?? [] as $entry) {
+                if (is_array($entry)) $consume($entry);
+            }
+            unset($doc['entries']);
         }
+    } finally {
+        if (is_resource($fh)) @fclose($fh);
+    }
+
+    if ($view === 'flat') {
+        if ($offset === 0 || $offset >= $total) {
+            $offset = 0;
+            $pageRows = $flatFirstPage;
+        } else {
+            $pageRows = $flatWindow;
+        }
+    } else {
+        $rows = [];
         ksort($subfolders, SORT_NATURAL | SORT_FLAG_CASE);
         foreach ($subfolders as $folderName => $cnt) {
             $rows[] = [
@@ -1495,11 +1678,17 @@ function btrdDiffReadPage(array $ctx, array $query): array {
         }
         usort($direct, static fn(array $a, array $b) => strnatcasecmp((string)$a['name'], (string)$b['name']));
         foreach ($direct as $d) $rows[] = $d;
+        $total = count($rows);
+        if ($offset > 0 && $offset >= $total) $offset = 0;
+        $pageRows = array_slice($rows, $offset, $limit);
+        foreach ($pageRows as &$r) {
+            if (empty($r['is_nav_folder'])) {
+                $r = btrdDiffExpandEntry($r) + ['name' => (string)$r['name']];
+            }
+        }
+        unset($r);
     }
 
-    $total = count($rows);
-    if ($offset > 0 && $offset >= $total) $offset = 0;
-    $pageRows = array_slice($rows, $offset, $limit);
     if ($enrich && $pageRows) {
         $pageRows = btrdDiffEnrichPage($ctx, $pageRows, $doc);
     }

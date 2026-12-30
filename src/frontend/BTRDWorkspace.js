@@ -11223,12 +11223,12 @@ for (const snapshot of visible) {
               versionSelect.append(
                 el(
                   "option",
-                  fromLabel + (single.kind === "renamed" && single.old_path ? " · Old path (" + single.old_path + ")" : ""),
+                  fromLabel + (single.old_path ? " · Old path (" + single.old_path + ")" : ""),
                   { value: "from" },
                 ),
                 el(
                   "option",
-                  toLabel + (single.kind === "renamed" ? " · New path (" + single.path + ")" : ""),
+                  toLabel + (single.old_path ? " · New path (" + single.path + ")" : ""),
                   { value: "to" },
                 ),
               );
@@ -11266,7 +11266,7 @@ for (const snapshot of visible) {
             const pickTo = versionSelect ? versionSelect.value === "to" : pickToDefault;
             const useRef = pickTo && toRef ? toRef : fromRef;
             const tokens = items.map((i) =>
-              !pickTo && i.kind === "renamed" && i.old_path_token ? i.old_path_token : i.path_token,
+              !pickTo && i.old_path_token ? i.old_path_token : i.path_token,
             );
             return { ref: useRef, path_tokens: tokens };
           };
@@ -11294,9 +11294,15 @@ for (const snapshot of visible) {
         }
         const original = fs && rollbackTarget(snapshot, fs);
         const offered = destinations.filter((option) => !viewOnly(option.ref.fsid));
-        if (offered.some((option) => option.value === original?.ref.uuid))
+        const hasOriginal = offered.some((option) => option.value === original?.ref.uuid);
+        if (hasOriginal) {
           destSelect.value = original.ref.uuid;
-        else if (offered.length) destSelect.value = offered[0].value;
+        } else {
+          destSelect.prepend(
+            el("option", "Select destination subvolume…", { value: "" }),
+          );
+          destSelect.value = "";
+        }
         destLabel.append(destSelect);
         const modeLabel = el("label");
         modeLabel.append(el("span", "Restore mode"));
@@ -11316,7 +11322,7 @@ for (const snapshot of visible) {
         });
         nameInput.value = "restored-" + new Date().toISOString().slice(0, 10);
         nameLabel.append(nameInput);
-        if (diffMode && override.diffItems.every((i) => i.kind === "deleted")) {
+        if (diffMode && hasOriginal && override.diffItems.every((i) => i.kind === "deleted")) {
           modeSelect.value = "overwrite";
           nameLabel.hidden = true;
         }
@@ -11392,7 +11398,8 @@ for (const snapshot of visible) {
         }
         const destinationOption =
           form.destSelect.options[form.destSelect.selectedIndex] || null;
-        if (!destinationOption || destinationOption.disabled) {
+        if (!destinationOption || !destinationOption.value || destinationOption.disabled) {
+          form.error.textContent = "Choose a restore destination.";
           status("Choose a restore destination.", true);
           return;
         }
@@ -11401,6 +11408,7 @@ for (const snapshot of visible) {
           destination = JSON.parse(destinationOption.dataset.ref || "null");
         } catch {}
         if (!destination) {
+          form.error.textContent = "Choose a restore destination.";
           status("Choose a restore destination.", true);
           return;
         }
@@ -12058,7 +12066,7 @@ for (const snapshot of visible) {
         if (isLive)
           return {
             ref: fromRef,
-            token: row.kind === "renamed" && row.old_path_token ? row.old_path_token : row.path_token,
+            token: row.old_path_token || row.path_token,
           };
         return { ref: toRef || fromRef, token: row.path_token };
       }
@@ -12076,7 +12084,7 @@ for (const snapshot of visible) {
         const useTo = !isLive && items.some((i) => i.kind === "added") && Boolean(diffJob.payload?.to_ref);
         const useRef = useTo ? diffJob.payload.to_ref : diffJob.payload.from_ref;
         const tokens = items.map((i) =>
-          !useTo && i.kind === "renamed" && i.old_path_token ? i.old_path_token : i.path_token,
+          !useTo && i.old_path_token ? i.old_path_token : i.path_token,
         );
         reviewAction(
           "archive",
